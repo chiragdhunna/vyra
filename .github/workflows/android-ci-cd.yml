@@ -86,6 +86,14 @@ jobs:
           cd android/fastlane
           bundle exec fastlane add_plugin firebase_app_distribution
 
+      # Pin Java: the runner's default moves over time, and Gradle 8.10.2
+      # cannot run on Java 25.
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
       # Setup Flutter environment (Flutter 3.29.2 to match your local setup)
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
