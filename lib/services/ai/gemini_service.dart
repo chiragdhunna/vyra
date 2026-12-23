@@ -3,6 +3,7 @@ import 'package:google_generative_ai/google_generative_ai.dart';
 import '../../core/config/env.dart';
 import '../../core/constants/app_constants.dart';
 import '../../core/utils/app_logger.dart';
+import '../../features/live/models/character.dart';
 import 'ai_engine.dart';
 
 /// Legacy alias — replies are now the engine-agnostic [AiReply].
@@ -15,6 +16,15 @@ typedef GeminiReply = AiReply;
 class GeminiService implements AiEngine {
   GeminiService._();
   static final GeminiService instance = GeminiService._();
+
+  /// Who is speaking. Changing it starts them with a clean memory.
+  Character _character = Character.vyra;
+  set character(Character value) {
+    if (value.id == _character.id) return;
+    _character = value;
+    _model = null;
+    _chat = null;
+  }
 
   GenerativeModel? _model;
   ChatSession? _chat;
@@ -31,7 +41,8 @@ class GeminiService implements AiEngine {
   GenerativeModel _buildModel() => GenerativeModel(
         model: Env.geminiModel,
         apiKey: Env.geminiApiKey,
-        systemInstruction: Content.system(AppConstants.vyraSystemPrompt),
+        systemInstruction: Content.system(AppConstants.companionPrompt(
+            _character.name, _character.essence)),
         generationConfig: GenerationConfig(
           temperature: 0.9,
           topP: 0.95,

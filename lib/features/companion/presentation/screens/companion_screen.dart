@@ -1,34 +1,28 @@
-import 'dart:async';
-
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/providers/settings_provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
-import '../../../avatar/assets/anime_sprites.dart';
-import '../../../avatar/presentation/widgets/anime_avatar.dart';
 import '../../../avatar/presentation/widgets/vyra_avatar.dart';
+import '../../../avatar/providers/avatar_provider.dart';
 import '../../../home/presentation/screens/home_screen.dart';
+import '../../../live/engine/scene_director.dart';
+import '../../../live/models/character.dart';
+import '../../../live/widgets/call_overlay.dart';
+import '../../../live/widgets/live_scene.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../../vision/providers/vision_provider.dart';
 import '../../../voice/providers/voice_provider.dart';
 import '../../providers/companion_provider.dart';
 import '../../../../services/backend/realtime_events.dart';
 
-/// Vyra's home — and, by design, the only thing you see.
+/// A video call with the chosen character.
 ///
-/// **Anime mode (default) is fully immersive:** just her, filling the
-/// screen. No captions, no buttons, no status text — like a person, not an
-/// app. The camera runs for awareness (never shown) and the mic stays open.
-///
-///  * **tap** anywhere → mute / unmute (a ghost icon confirms, then fades)
-///  * **long-press** → quiet options sheet (settings, chat & tools, status)
-///  * a slim "reaching my brain…" pill appears only while the backend is
-///    unreachable, and melts away once she's back
-///
-/// Classic orb mode keeps the original chrome (status chip, captions, mic
-/// button) for people who prefer the informative look.
+/// They live in their room and get on with things; you talk whenever you like.
+/// Tapping cuts in while they speak and shows or hides the controls. Orb mode
+/// (Settings) keeps the original, simpler layout.
 class CompanionScreen extends ConsumerStatefulWidget {
   const CompanionScreen({super.key});
 
@@ -38,48 +32,45 @@ class CompanionScreen extends ConsumerStatefulWidget {
 
 class _CompanionScreenState extends ConsumerState<CompanionScreen>
     with WidgetsBindingObserver {
-  bool _showMuteGhost = false;
-  Timer? _ghostTimer;
+  // Held here because `ref` is off limits by the time dispose() runs.
+  late final CompanionController _companion;
+  late final VisionController _vision;
+  bool _cameraOn = true;
+  bool _captionsOn = true;
 
   @override
   void initState() {
     super.initState();
+    _companion = ref.read(companionControllerProvider.notifier);
+    _vision = ref.read(visionControllerProvider.notifier);
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      // Camera awareness only — the preview is never rendered.
-      ref.read(visionControllerProvider.notifier).start();
-      ref.read(companionControllerProvider.notifier).start();
+      if (!mounted) return;
+      _vision.start();
+      _companion.start();
     });
   }
 
   @override
   void dispose() {
-    _ghostTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
-    ref.read(companionControllerProvider.notifier).stop();
-    ref.read(visionControllerProvider.notifier).stop();
+    // Hang up once the widget tree has settled; providers cannot change here.
+    Future.microtask(() {
+      _companion.stop();
+      _vision.stop();
+    });
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final controller = ref.read(companionControllerProvider.notifier);
     if (state == AppLifecycleState.resumed) {
-      controller.setForeground(true);
-      if (mounted) ref.read(visionControllerProvider.notifier).start();
+      _companion.setForeground(true);
+      if (_cameraOn) _vision.start();
     } else {
-      controller.setForeground(false);
-      ref.read(visionControllerProvider.notifier).stop();
+      _companion.setForeground(false);
+      _vision.stop();
     }
-  }
-
-  void _toggleMute() {
-    ref.read(companionControllerProvider.notifier).toggleMute();
-    _ghostTimer?.cancel();
-    setState(() => _showMuteGhost = true);
-    _ghostTimer = Timer(const Duration(milliseconds: 1400), () {
-      if (mounted) setState(() => _showMuteGhost = false);
-    });
   }
 
   void _openOptions() {
@@ -157,105 +148,84 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
     AppColors.sync(context);
     final anime =
         ref.watch(settingsProvider.select((s) => s.animeAvatar));
-    return anime ? _buildImmersive(context) : _buildClassic(context);
+    return anime ? _buildCall(context) : _buildClassic(context);
   }
 
   // ------------------------------------------------------------------ //
-  // Immersive: only her.
+  // The video call.
   // ------------------------------------------------------------------ //
-  Widget _buildImmersive(BuildContext context) {
+  Widget _buildCall(BuildContext context) {
     final companion = ref.watch(companionControllerProvider);
+    final voice = ref.watch(voiceControllerProvider);
+    // Only the camera's on/off matters here, not every detected face.
+    final cameraReady =
+        ref.watch(visionControllerProvider.select((v) => v.cameraReady));
+    final character = Character.byId(
+        ref.watch(settingsProvider.select((s) => s.characterId)));
+    final camera = _vision.cameraController;
+    final hearing = voice.isListening && voice.partialText.isNotEmpty;
 
     return Scaffold(
-      // Painted with the sprites' exact background color so the frames blend
-      // seamlessly — no card, no edges, only her.
-      backgroundColor: AnimeSprites.background,
-      body: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _toggleMute,
-        onLongPress: _openOptions,
-        child: Container(
-          color: AnimeSprites.background,
-          child: SafeArea(
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                // Her — as large as the screen allows (sprites are 2:3).
-                LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = (constraints.maxHeight / 1.5)
-                        .clamp(0.0, constraints.maxWidth)
-                        .toDouble();
-                    return Center(child: AnimeAvatar(width: width * 0.96));
-                  },
-                ),
-
-                // Transient mute/unmute confirmation ghost.
-                AnimatedOpacity(
-                  opacity: _showMuteGhost ? 1 : 0,
-                  duration: const Duration(milliseconds: 250),
-                  child: Container(
-                    padding: const EdgeInsets.all(22),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.black.withValues(alpha: 0.45),
-                    ),
-                    child: Icon(
-                      companion.micMuted
-                          ? Icons.mic_off_rounded
-                          : Icons.mic_rounded,
-                      size: 44,
-                      color: Colors.white.withValues(alpha: 0.9),
-                    ),
-                  ),
-                ),
-
-                // Slim pill, only while her brain is unreachable.
-                if (!companion.online)
-                  Positioned(
-                    top: 12,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface.withValues(alpha: 0.75),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          SizedBox(
-                            width: 10,
-                            height: 10,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 1.6,
-                              color: AppColors.textMuted,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text('reaching my brain…',
-                              style: AppTextStyles.caption),
-                        ],
-                      ),
-                    ),
-                  ),
-
-                // Persistent-but-quiet mute badge while muted.
-                if (companion.micMuted && !_showMuteGhost)
-                  Positioned(
-                    bottom: 18,
-                    child: Icon(
-                      Icons.mic_off_rounded,
-                      size: 18,
-                      color: AppColors.textMuted.withValues(alpha: 0.55),
-                    ),
-                  ),
-              ],
-            ),
+      resizeToAvoidBottomInset: true,
+      backgroundColor: Colors.black,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          LiveScene(
+            character: character,
+            input: _sceneInput,
+            onActivity: _companion.onActivity,
           ),
-        ),
+          CallOverlay(
+            character: character,
+            status: _statusText(companion, voice, false),
+            online: companion.online,
+            muted: companion.micMuted,
+            cameraOn: _cameraOn,
+            captionsOn: _captionsOn,
+            caption: hearing ? voice.partialText : companion.caption,
+            captionIsUser: hearing || companion.captionIsUser,
+            selfView: _cameraOn && cameraReady && camera != null
+                ? FittedBox(
+                    fit: BoxFit.cover,
+                    child: SizedBox(
+                        width: 96,
+                        height: 96 * camera.value.aspectRatio,
+                        child: CameraPreview(camera)),
+                  )
+                : null,
+            onTapScene: _companion.interrupt,
+            onMute: _companion.toggleMute,
+            onCamera: _toggleCamera,
+            onCaptions: () => setState(() => _captionsOn = !_captionsOn),
+            onSend: _companion.sendText,
+            onMore: _openOptions,
+            onEnd: () => Navigator.of(context).maybePop(),
+          ),
+        ],
       ),
     );
+  }
+
+  SceneInput _sceneInput() {
+    final avatar = ref.read(avatarControllerProvider);
+    final phase = ref.read(companionControllerProvider).phase;
+    final speaking = avatar.activity == AvatarActivity.speaking;
+    return SceneInput(
+      emotion: avatar.emotion.name,
+      gesture: avatar.gesture,
+      speaking: speaking,
+      thinking: phase == CompanionPhase.thinking,
+      listening: avatar.activity == AvatarActivity.listening,
+      userVoice:
+          avatar.activity == AvatarActivity.listening ? avatar.amplitude : 0,
+      mouth: ref.read(lipSyncProvider).shape,
+    );
+  }
+
+  void _toggleCamera() {
+    setState(() => _cameraOn = !_cameraOn);
+    _cameraOn ? _vision.start() : _vision.stop();
   }
 
   // ------------------------------------------------------------------ //
@@ -328,7 +298,7 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
     bool seesYou,
   ) {
     if (companion.micMuted) return 'Paused';
-    if (!companion.online) return 'Reaching my brain…';
+    if (!companion.online) return 'Connecting…';
     if (voice.isSpeaking || companion.phase == CompanionPhase.speaking) {
       return 'Speaking…';
     }
@@ -454,7 +424,7 @@ class _Caption extends StatelessWidget {
       );
     }
     return Text(
-      companion.caption,
+      companion.captionIsUser ? 'You: ${companion.caption}' : companion.caption,
       textAlign: TextAlign.center,
       style: AppTextStyles.body,
       maxLines: 4,

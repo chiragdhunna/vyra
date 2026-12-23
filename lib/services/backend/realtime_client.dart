@@ -38,6 +38,7 @@ class RealtimeClient {
   String? _userName;
   bool _greet = true;
   bool _clientStt = false;
+  String? _character;
 
   bool get isConfigured => _wsUrl.isNotEmpty;
   RealtimeStatus _status = RealtimeStatus.disconnected;
@@ -47,10 +48,12 @@ class RealtimeClient {
     String? userName,
     bool greet = true,
     bool clientStt = false,
+    String? character,
   }) async {
     _userName = userName;
     _greet = greet;
     _clientStt = clientStt;
+    _character = character;
     _closed = false;
     await _open(fresh: true);
   }
@@ -72,6 +75,7 @@ class RealtimeClient {
         userName: _userName,
         greet: _greet,
         clientStt: _clientStt,
+        character: _character,
       ));
       _subscription = channel.stream.listen(
         _onFrame,
@@ -147,6 +151,8 @@ class RealtimeClient {
   }) =>
       _send(ClientEvents.visionState(
           present: present, smiling: smiling, eyesOpen: eyesOpen));
+
+  void sendScene(String activity) => _send(ClientEvents.sceneState(activity));
 
   void sendUserText(String text) => _send(ClientEvents.userText(text));
 

@@ -14,11 +14,17 @@ import 'ai_engine.dart';
 /// the recent window with every request. The backend owns the personality
 /// prompt and the emotion parsing; we receive clean `{text, emotion}`.
 class BackendAiService implements AiEngine {
-  BackendAiService({http.Client? client, String? baseUrl, String? apiKey})
-      : _client = client ?? http.Client(),
+  BackendAiService({
+    http.Client? client,
+    String? baseUrl,
+    String? apiKey,
+    this.character,
+  })  : _client = client ?? http.Client(),
         _baseUrl = baseUrl ?? Env.backendUrl,
         _apiKey = apiKey ?? Env.backendApiKey;
 
+  /// Who should answer (see `app/characters.py` on the backend).
+  final String Function()? character;
   final http.Client _client;
   final String _baseUrl;
   final String _apiKey;
@@ -57,6 +63,7 @@ class BackendAiService implements AiEngine {
             headers: _headers,
             body: jsonEncode({
               'messages': _window(),
+              if (character != null) 'character': character!(),
             }),
           )
           .timeout(_timeout);
@@ -115,7 +122,7 @@ class BackendAiService implements AiEngine {
     }
     if (status == 502) {
       return "The backend couldn't reach its model — is Ollama running / "
-          'is the cloud key set on the server?';
+          'is OpenRouter connected at /setup on the PC?';
     }
     return 'The backend had a hiccup (HTTP $status). Mind trying again?';
   }

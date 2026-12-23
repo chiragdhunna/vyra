@@ -4,12 +4,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/env.dart';
+import '../../../core/providers/settings_provider.dart';
 import '../../../services/ai/ai_engine.dart';
 import '../../../services/ai/backend_ai_service.dart';
 import '../../../services/ai/gemini_service.dart';
 import '../../../services/service_providers.dart';
 import '../../avatar/models/avatar_emotion.dart';
 import '../../avatar/providers/avatar_provider.dart';
+import '../../live/models/character.dart';
 import '../../voice/providers/voice_provider.dart';
 import '../data/models/chat_conversation.dart';
 import '../data/models/chat_message.dart';
@@ -22,7 +24,8 @@ final geminiServiceProvider =
 /// .env); otherwise the original direct-Gemini mode is used.
 final aiEngineProvider = Provider<AiEngine>(
   (ref) => Env.hasBackend
-      ? BackendAiService()
+      ? BackendAiService(
+          character: () => ref.read(settingsProvider).characterId)
       : ref.read(geminiServiceProvider),
 );
 
@@ -80,7 +83,14 @@ class ChatController extends StateNotifier<ChatState> {
   static const int _maxConversations = 40;
   static const int _maxMessagesStored = 200;
 
-  AiEngine get _ai => _ref.read(aiEngineProvider);
+  Character get _character =>
+      Character.byId(_ref.read(settingsProvider).characterId);
+
+  AiEngine get _ai {
+    final engine = _ref.read(aiEngineProvider);
+    if (engine is GeminiService) engine.character = _character;
+    return engine;
+  }
   AvatarController get _avatar => _ref.read(avatarControllerProvider.notifier);
 
   void _restore() {
@@ -124,7 +134,7 @@ class ChatController extends StateNotifier<ChatState> {
     final name = _ref.read(storageServiceProvider).userName;
     final hi = name.isEmpty ? 'Hey there' : 'Hey $name';
     return ChatMessage.vyra(
-      "$hi! I'm Vyra. Ask me anything, or just tell me how your day's going. 💜",
+      "$hi! I'm ${_character.name}. Ask me anything, or just tell me how your day's going. 💜",
       emotion: AvatarEmotion.happy,
     );
   }

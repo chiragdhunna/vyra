@@ -122,6 +122,7 @@ abstract final class ClientEvents {
     int sampleRate = 16000,
     bool greet = true,
     bool clientStt = false,
+    String? character,
   }) =>
       jsonEncode({
         'type': 'session.start',
@@ -129,6 +130,7 @@ abstract final class ClientEvents {
         'sample_rate': sampleRate,
         'greet': greet,
         'client_stt': clientStt,
+        if (character != null) 'character': character,
       });
 
   static String visionState({
@@ -151,6 +153,9 @@ abstract final class ClientEvents {
 
   static String micState({required bool muted}) =>
       jsonEncode({'type': 'mic.state', 'muted': muted});
+
+  static String sceneState(String activity) =>
+      jsonEncode({'type': 'scene.state', 'activity': activity});
 
   static String ping() => jsonEncode({'type': 'ping'});
 }

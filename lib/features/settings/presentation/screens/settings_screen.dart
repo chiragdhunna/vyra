@@ -39,7 +39,7 @@ class SettingsScreen extends ConsumerWidget {
             _SwitchTile(
               icon: Icons.record_voice_over_outlined,
               title: 'Spoken replies',
-              subtitle: 'Vyra reads her answers aloud',
+              subtitle: 'Replies are read aloud',
               value: settings.ttsEnabled,
               onChanged: notifier.setTtsEnabled,
             ),
@@ -56,7 +56,7 @@ class SettingsScreen extends ConsumerWidget {
             ),
             _SettingTile(
               icon: Icons.graphic_eq_rounded,
-              title: "Vyra's voice",
+              title: 'Voice',
               subtitle: settings.voiceName.isEmpty
                   ? 'Auto (device default)'
                   : settings.voiceName,
@@ -72,9 +72,9 @@ class SettingsScreen extends ConsumerWidget {
             _SectionLabel('Appearance'),
             _SwitchTile(
               icon: Icons.face_retouching_natural_rounded,
-              title: 'Anime companion',
+              title: 'Video call characters',
               subtitle: settings.animeAvatar
-                  ? 'Vyra appears as her anime self'
+                  ? 'Full character, moving around their room'
                   : 'Classic glowing orb face',
               value: settings.animeAvatar,
               onChanged: (v) => notifier.setAvatarStyle(v ? 'anime' : 'orb'),
@@ -116,7 +116,7 @@ class SettingsScreen extends ConsumerWidget {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppColors.surface,
-        title: Text("Vyra's voice", style: AppTextStyles.title),
+        title: Text('Voice', style: AppTextStyles.title),
         content: SizedBox(
           width: double.maxFinite,
           height: 360,
@@ -412,11 +412,12 @@ class _About extends StatelessWidget {
       children: [
         Text(AppConstants.appName, style: AppTextStyles.heading),
         const SizedBox(height: 4),
-        Text('v1.0.0  •  Powered by Google Gemini',
+        Text('v1.0.0  •  Runs on free models',
             style: AppTextStyles.caption),
         const SizedBox(height: 6),
         Text(
-          'Vyra processes vision on-device. Your conversations stay on your phone.',
+          'Camera frames never leave your phone. Your words go to the brain you '
+          'connect: your PC, OpenRouter or Gemini.',
           textAlign: TextAlign.center,
           style: AppTextStyles.caption,
         ),

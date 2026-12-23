@@ -16,6 +16,7 @@ class AppSettings {
   final String voiceName; // '' = engine default
   final String voiceLocale;
   final double voicePitch;
+  final String characterId; // see Character.all
 
   const AppSettings({
     required this.themeMode,
@@ -27,6 +28,7 @@ class AppSettings {
     this.voiceName = '',
     this.voiceLocale = '',
     this.voicePitch = 1.25,
+    this.characterId = 'vyra',
   });
 
   bool get animeAvatar => avatarStyle == 'anime';
@@ -41,6 +43,7 @@ class AppSettings {
     String? voiceName,
     String? voiceLocale,
     double? voicePitch,
+    String? characterId,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -52,6 +55,7 @@ class AppSettings {
       voiceName: voiceName ?? this.voiceName,
       voiceLocale: voiceLocale ?? this.voiceLocale,
       voicePitch: voicePitch ?? this.voicePitch,
+      characterId: characterId ?? this.characterId,
     );
   }
 }
@@ -73,6 +77,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         voiceName: s.voiceName,
         voiceLocale: s.voiceLocale,
         voicePitch: s.voicePitch,
+        characterId: s.characterId,
       );
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -103,6 +108,11 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setAvatarStyle(String style) async {
     await _storage.setAvatarStyle(style);
     state = state.copyWith(avatarStyle: style);
+  }
+
+  Future<void> setCharacter(String id) async {
+    await _storage.setCharacterId(id);
+    state = state.copyWith(characterId: id);
   }
 
   Future<void> setVoice(String name, String locale) async {

@@ -19,6 +19,16 @@
 
 ---
 
+
+## Video calls
+
+Pick one of five characters and call them. They live in their own room and cook, study, read, dance, nap or water plants at random, and stop to look at you when you talk.
+
+- `lib/features/live/engine/` decides what they do and how they move
+- `lib/features/live/painters/` draws them and their rooms in code, with no image files
+- `lib/services/voice/lip_sync.dart` turns spoken words into mouth shapes
+- `lib/features/live/models/character.dart` holds looks and habits; ids match `app/characters.py` in vyra-backend
+
 ## 🛋️ Companion mode (new home screen)
 
 Vyra now opens straight into a single full‑screen **companion view**: her animated face, a status chip, and a mute button. No tabs, no chat bubbles — the phone sits on your desk and she's simply *there*. The camera is on for awareness (presence + smile, processed on‑device) but **you never see yourself — only her**. The classic screens (chat, history, tools) live behind the widgets icon, top‑right.

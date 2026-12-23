@@ -22,6 +22,7 @@ class TtsService {
   Future<void> init({
     VoidCallback? onStart,
     VoidCallback? onComplete,
+    void Function(int offset)? onWord,
     double rate = 0.5,
   }) async {
     if (_inited) return;
@@ -35,6 +36,13 @@ class TtsService {
         _tts.setCompletionHandler(onComplete);
         _tts.setCancelHandler(onComplete);
       }
+      if (onWord != null) {
+        _tts.setProgressHandler((text, start, end, word) => onWord(start));
+      }
+      _tts.setErrorHandler((message) {
+        AppLogger.w('TTS error: $message', tag: 'TTS');
+        onComplete?.call(); // never leave a mouth moving in silence
+      });
       _inited = true;
     } catch (e) {
       AppLogger.w('TTS init failed: $e', tag: 'TTS');
@@ -98,12 +106,33 @@ class TtsService {
     return null;
   }
 
+  /// Best-effort pick of a masculine voice, for characters who need one.
+  static Map<String, String>? pickMale(List<Map<String, String>> voices) {
+    final explicit = RegExp(r'(^|[^e])male');
+    for (final v in voices) {
+      if (explicit.hasMatch(v['name']!.toLowerCase())) return v;
+    }
+    const knownMale = [
+      'en-us-x-iom', 'en-us-x-iol', 'en-us-x-tpd', 'en-gb-x-rjs',
+      'en-gb-x-gbb', 'en-gb-x-gbd', 'en-au-x-aub', 'en-in-x-ene',
+    ];
+    for (final code in knownMale) {
+      for (final v in voices) {
+        if (v['name']!.toLowerCase().startsWith(code)) return v;
+      }
+    }
+    return null;
+  }
+
+  /// The text exactly as it will be spoken; word offsets refer to this.
+  static String spoken(String text) => text.replaceAll(_emoji, '').trim();
+
   /// Speaks a short line so the user can audition a voice in the picker.
   Future<void> sample() =>
-      speak("Hi! I'm Vyra. How does this voice sound?");
+      speak("Hi! How does this voice sound?");
 
   Future<void> speak(String text) async {
-    final clean = text.replaceAll(_emoji, '').trim();
+    final clean = spoken(text);
     if (clean.isEmpty) return;
     await _tts.stop();
     await _tts.speak(clean);

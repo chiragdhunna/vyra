@@ -8,6 +8,7 @@ import '../../../assistant/data/models/fun_content.dart';
 import '../../../assistant/providers/assistant_provider.dart';
 import '../../../avatar/presentation/widgets/vyra_avatar.dart';
 import '../../../chat/providers/chat_provider.dart';
+import '../../../live/models/character.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../../vision/presentation/screens/vision_screen.dart';
 import '../../../voice/providers/voice_provider.dart';
@@ -33,6 +34,8 @@ class HomeHubScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     AppColors.sync(context);
     final name = ref.watch(settingsProvider.select((s) => s.userName));
+    final person = Character.byId(
+        ref.watch(settingsProvider.select((s) => s.characterId)));
     final greeting = name.isEmpty ? _greeting() : '${_greeting()}, $name';
 
     return Scaffold(
@@ -51,7 +54,8 @@ class HomeHubScreen extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(greeting, style: AppTextStyles.bodyMuted),
-                          Text("I'm Vyra", style: AppTextStyles.headingLarge),
+                          Text("I'm ${person.name}",
+                              style: AppTextStyles.headingLarge),
                         ],
                       ),
                     ),

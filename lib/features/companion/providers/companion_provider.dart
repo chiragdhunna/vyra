@@ -14,6 +14,8 @@ import '../../../services/service_providers.dart';
 import '../../avatar/models/avatar_emotion.dart';
 import '../../avatar/providers/avatar_provider.dart';
 import '../../chat/providers/chat_provider.dart';
+import '../../live/engine/activity.dart';
+import '../../live/models/character.dart';
 import '../../vision/providers/vision_provider.dart';
 import '../../voice/providers/voice_provider.dart';
 
@@ -39,14 +41,16 @@ class CompanionState {
   final String brainLabel; // e.g. "ollama · llama3.1", "Gemini (on-device key)"
   final String caption; // last spoken line (hers) shown under the avatar
   final bool micMuted;
+  final bool captionIsUser;
 
   const CompanionState({
     this.mode = CompanionMode.standalone,
     this.phase = CompanionPhase.connecting,
     this.connection = RealtimeStatus.disconnected,
     this.brainLabel = '',
-    this.caption = "Hey! I'm right here — let's talk.",
+    this.caption = '',
     this.micMuted = false,
+    this.captionIsUser = false,
   });
 
   bool get backendMode => mode != CompanionMode.standalone;
@@ -60,6 +64,7 @@ class CompanionState {
     String? brainLabel,
     String? caption,
     bool? micMuted,
+    bool captionIsUser = false,
   }) =>
       CompanionState(
         mode: mode ?? this.mode,
@@ -68,6 +73,8 @@ class CompanionState {
         brainLabel: brainLabel ?? this.brainLabel,
         caption: caption ?? this.caption,
         micMuted: micMuted ?? this.micMuted,
+        captionIsUser:
+            caption == null ? this.captionIsUser : captionIsUser,
       );
 }
 
@@ -96,12 +103,6 @@ class CompanionController extends StateNotifier<CompanionState> {
   DateTime _lastSmileReact = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastListenStart = DateTime.fromMillisecondsSinceEpoch(0);
 
-  static const _standaloneGreetings = [
-    'Hey, there you are! So good to see you.',
-    'Oh, hi! Lovely to see you.',
-    'There you are — how are you doing?',
-    'Hey friend! Good to see your face.',
-  ];
   static const _standaloneSmileLines = [
     'I love that smile!',
     'That smile makes my day!',
@@ -115,6 +116,8 @@ class CompanionController extends StateNotifier<CompanionState> {
     'Got anything fun coming up?',
   ];
 
+  Character get _character =>
+      Character.byId(_ref.read(settingsProvider).characterId);
   AvatarController get _avatar => _ref.read(avatarControllerProvider.notifier);
   VoiceController get _voice => _ref.read(voiceControllerProvider.notifier);
   bool get _ttsOn => _ref.read(settingsProvider).ttsEnabled;
@@ -127,18 +130,22 @@ class CompanionController extends StateNotifier<CompanionState> {
     _running = true;
     _foreground = true;
     _lastInteraction = DateTime.now();
+    _spokeOnce = false;
+    _lastPresent = false;
+    _nudges = 0;
 
     if (Env.hasBackend) {
       state = state.copyWith(
         mode: CompanionMode.backendLive,
         phase: CompanionPhase.connecting,
         brainLabel: 'connecting…',
-        caption: 'Waking up my brain…',
+        caption: '',
       );
       _client = RealtimeClient(onEvent: _onEvent, onStatus: _onStatus);
       await _client!.connect(
         userName: _ref.read(storageServiceProvider).userName,
         greet: true,
+        character: _character.id,
       );
     } else {
       state = state.copyWith(
@@ -204,8 +211,8 @@ class CompanionController extends StateNotifier<CompanionState> {
               : CompanionMode.backendHybrid,
           brainLabel: '$provider · $model',
           phase: CompanionPhase.listening,
-          caption: "I'm here. Talk to me whenever you like.",
         );
+        if (_activity != null) _client?.sendScene(_activity!.label);
         if (serverStt) {
           _startMicIfNeeded();
         } else {
@@ -230,7 +237,7 @@ class CompanionController extends StateNotifier<CompanionState> {
         }
       case UserFinal(:final text):
         _lastInteraction = DateTime.now();
-        state = state.copyWith(caption: 'You: $text');
+        state = state.copyWith(caption: text, captionIsUser: true);
       case AssistantSay(:final text, :final emotion, :final gesture):
         _lastInteraction = DateTime.now();
         _spokeOnce = true;
@@ -329,8 +336,8 @@ class CompanionController extends StateNotifier<CompanionState> {
   void _onDeviceHeard(String text) {
     _nudges = 0;
     _lastInteraction = DateTime.now();
-    if (state.mode == CompanionMode.backendHybrid) {
-      state = state.copyWith(caption: 'You: $text');
+    if (state.backendMode) {
+      state = state.copyWith(caption: text, captionIsUser: true);
       _client?.sendUserText(text);
     } else {
       _ref.read(chatControllerProvider.notifier).send(text);
@@ -396,7 +403,7 @@ class CompanionController extends StateNotifier<CompanionState> {
     // Standalone: light canned reactions (the backend does this via LLM).
     if (present && !_lastPresent && !_spokeOnce) {
       _sayStandalone(
-        _standaloneGreetings[_rng.nextInt(_standaloneGreetings.length)],
+        _character.hello,
         AvatarEmotion.happy,
       );
     } else if (present &&
@@ -446,6 +453,26 @@ class CompanionController extends StateNotifier<CompanionState> {
     if (!_ttsOn) {
       Future.delayed(const Duration(milliseconds: 700), _armDeviceListening);
     }
+  }
+
+  Activity? _activity;
+
+  /// Lets their brain know what their body is up to.
+  void onActivity(Activity activity) {
+    _activity = activity;
+    _client?.sendScene(activity.label);
+  }
+
+  /// A typed message, for when you cannot talk out loud.
+  void sendText(String text) {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    _onDeviceHeard(clean);
+  }
+
+  /// Tap to cut in while they are speaking.
+  void interrupt() {
+    if (_ref.read(voiceControllerProvider).isSpeaking) _voice.stopSpeaking();
   }
 
   // ------------------------------------------------------------------ //

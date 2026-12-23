@@ -9,7 +9,7 @@ import '../../../../services/service_providers.dart';
 import '../../../avatar/models/avatar_emotion.dart';
 import '../../../avatar/presentation/widgets/vyra_avatar.dart';
 import '../../../avatar/providers/avatar_provider.dart';
-import '../../../companion/presentation/screens/companion_screen.dart';
+import '../../../live/screens/lobby_screen.dart';
 
 class _Page {
   final AvatarEmotion emotion;
@@ -20,11 +20,11 @@ class _Page {
 
 const _pages = [
   _Page(AvatarEmotion.happy, 'Meet Vyra',
-      'Your personal AI companion — warm, expressive, and always here for you.'),
+      'And Kaito, Mirei, Sora and Taren. Five friends, one video call away.'),
   _Page(AvatarEmotion.excited, 'Talk, type, or just smile',
-      'Chat with Gemini-powered intelligence, speak hands-free, and let Vyra see your smile.'),
+      'They cook, study and wander about while you chat, and notice when you smile.'),
   _Page(AvatarEmotion.caring, 'Let’s get to know each other',
-      'What should Vyra call you?'),
+      'What should we call you?'),
 ];
 
 class OnboardingScreen extends ConsumerStatefulWidget {
@@ -75,7 +75,7 @@ class _OnboardingScreenState extends ConsumerState<OnboardingScreen> {
     await ref.read(storageServiceProvider).setOnboardingDone(true);
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const CompanionScreen()),
+      MaterialPageRoute(builder: (_) => const LobbyScreen()),
     );
   }
 
