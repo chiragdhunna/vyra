@@ -33,6 +33,7 @@ Future<void> mainCommon(Environment env) async {
 
   // Core services.
   await StorageService.instance.init();
+  Env.backendOverride = StorageService.instance.backendUrl;
   await NotificationService.instance.init();
 
   // Firebase is entirely optional — only initialize when fully configured.

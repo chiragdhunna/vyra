@@ -32,10 +32,37 @@ class Env {
   // same Wi-Fi. When set, chat + the companion screen route through it
   // (Ollama or cloud, chosen by the BACKEND's .env) instead of calling
   // Gemini directly from the phone.
+  //
+  // An address typed in Settings wins over `.env`, so a downloaded release
+  // can find a PC whose address was not known at build time.
+  static String backendOverride = '';
+
   static String get backendUrl {
-    final raw = _get('VYRA_BACKEND_URL');
+    final raw = backendOverride.isNotEmpty
+        ? backendOverride
+        : _get('VYRA_BACKEND_URL');
     if (raw.isEmpty) return '';
     return raw.endsWith('/') ? raw.substring(0, raw.length - 1) : raw;
+  }
+
+  /// Tidies what a person types into a usable address: adds `http://` and the
+  /// backend's port 8000 when left out. Returns null if it cannot be one.
+  static String? normalizeBackendUrl(String input) {
+    final text = input.trim();
+    if (text.isEmpty) return '';
+    final hasScheme = text.contains('://');
+    final uri = Uri.tryParse(hasScheme ? text : 'http://$text');
+    if (uri == null ||
+        !(uri.isScheme('http') || uri.isScheme('https')) ||
+        !RegExp(r'^[A-Za-z0-9.\-]+$').hasMatch(uri.host)) {
+      return null;
+    }
+    final port = uri.hasPort
+        ? ':${uri.port}'
+        : uri.isScheme('http')
+            ? ':8000'
+            : '';
+    return '${uri.scheme}://${uri.host}$port';
   }
 
   /// Shared secret matching VYRA_API_KEY on the backend (optional).

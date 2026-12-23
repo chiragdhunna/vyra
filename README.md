@@ -22,7 +22,9 @@
 
 ## Video calls
 
-Pick one of five characters and call them. They live in their own room and cook, study, read, dance, nap or water plants at random, and stop to look at you when you talk.
+Pick one of five characters and call them. On your phone, set **Settings → Backend address** to the PC running [vyra-backend](https://github.com/chiragdhunna/vyra-backend) (for example `192.168.1.40`). It overrides `VYRA_BACKEND_URL` from `.env`.
+
+They live in their own room and cook, study, read, dance, nap or water plants at random, and stop to look at you when you talk.
 
 - `lib/features/live/engine/` decides what they do and how they move
 - `lib/features/live/painters/` draws them and their rooms in code, with no image files
