@@ -8,9 +8,11 @@ import '../../../core/config/env.dart';
 import '../../../core/providers/settings_provider.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../services/audio/mic_streamer.dart';
+import '../../../services/audio/server_voice_player.dart';
 import '../../../services/backend/realtime_client.dart';
 import '../../../services/backend/realtime_events.dart';
 import '../../../services/service_providers.dart';
+import '../../../services/voice/lip_sync.dart';
 import '../../avatar/models/avatar_emotion.dart';
 import '../../avatar/providers/avatar_provider.dart';
 import '../../chat/providers/chat_provider.dart';
@@ -89,7 +91,13 @@ class CompanionController extends StateNotifier<CompanionState> {
 
   RealtimeClient? _client;
   MicStreamer? _mic;
+  ServerVoicePlayer? _serverVoice;
   Timer? _tick;
+  Timer? _frameTimer;
+  Timer? _speakPulse;
+  Timer? _audioWatchdog;
+  bool _serverTts = false;
+  String _pendingSayText = '';
   final math.Random _rng = math.Random();
 
   bool _running = false;
@@ -166,6 +174,12 @@ class CompanionController extends StateNotifier<CompanionState> {
     _running = false;
     _tick?.cancel();
     _tick = null;
+    _frameTimer?.cancel();
+    _frameTimer = null;
+    _speakPulse?.cancel();
+    _dropPendingLine();
+    await _serverVoice?.dispose();
+    _serverVoice = null;
     await _stopMic();
     await _client?.close();
     _client = null;
@@ -204,7 +218,15 @@ class CompanionController extends StateNotifier<CompanionState> {
   void _onEvent(RealtimeEvent event) {
     if (!mounted) return;
     switch (event) {
-      case SessionReady(:final provider, :final model, :final serverStt):
+      case SessionReady(
+          :final provider,
+          :final model,
+          :final serverStt,
+          :final serverTts,
+          :final visionFrames,
+          :final frameIntervalSeconds,
+        ):
+        _serverTts = serverTts;
         state = state.copyWith(
           mode: serverStt
               ? CompanionMode.backendLive
@@ -217,6 +239,17 @@ class CompanionController extends StateNotifier<CompanionState> {
           _startMicIfNeeded();
         } else {
           _armDeviceListening();
+        }
+        _frameTimer?.cancel();
+        if (visionFrames && _ref.read(settingsProvider).shareGlimpses) {
+          // Situational sight: ship one small glimpse frame periodically.
+          _frameTimer = Timer.periodic(
+            Duration(
+                milliseconds: (frameIntervalSeconds * 1000).round().clamp(
+                    5000, 120000)),
+            (_) => _captureGlimpse(),
+          );
+          _captureGlimpse();
         }
       case StateChanged(:final phase):
         state = state.copyWith(phase: phase);
@@ -247,9 +280,7 @@ class CompanionController extends StateNotifier<CompanionState> {
           _avatar.playGesture(gesture,
               duration: const Duration(milliseconds: 3200));
         }
-        if (_ttsOn) {
-          _voice.speak(text); // isSpeaking transitions report tts.state
-        } else {
+        if (!_ttsOn) {
           // Nothing will play: tell the server immediately so it doesn't
           // wait for a TTS that never starts.
           _client?.sendTtsState(playing: false);
@@ -257,14 +288,92 @@ class CompanionController extends StateNotifier<CompanionState> {
             Future.delayed(const Duration(milliseconds: 600),
                 _armDeviceListening);
           }
+        } else if (_serverTts) {
+          // Her neural voice is on its way over the socket; hold for it,
+          // but never go mute if it doesn't arrive.
+          _pendingSayText = text;
+          _audioWatchdog?.cancel();
+          _audioWatchdog = Timer(const Duration(seconds: 5), () {
+            if (_pendingSayText.isNotEmpty) {
+              final fallback = _pendingSayText;
+              _pendingSayText = '';
+              _voice.speak(fallback);
+            }
+          });
+        } else {
+          _voice.speak(text); // isSpeaking transitions report tts.state
+        }
+      case AssistantAudio(:final audio, :final words):
+        _audioWatchdog?.cancel();
+        final text = _pendingSayText;
+        _pendingSayText = '';
+        if (text.isEmpty) break; // interrupted, or already spoken by device
+        if (audio == null) {
+          // Server synthesis failed for this line — device TTS fallback.
+          _voice.speak(text);
+        } else {
+          _playServerVoice(audio, text, words);
         }
       case TtsInterrupt():
+        _dropPendingLine();
         _voice.stopSpeaking();
+        _serverVoice?.stop();
       case ServerError(:final message):
         AppLogger.w('Backend error: $message', tag: 'Companion');
       case Pong():
         break;
     }
+  }
+
+  // ------------------------------------------------------------------ //
+  // Her neural voice (server TTS) + situational sight
+  // ------------------------------------------------------------------ //
+  LipSync get _lips => _ref.read(lipSyncProvider);
+
+  void _dropPendingLine() {
+    _audioWatchdog?.cancel();
+    _pendingSayText = '';
+  }
+
+  Future<void> _playServerVoice(
+      Uint8List mp3, String text, List<List<int>> words) async {
+    // Never let the phone's ears hear the character talking.
+    if (_ref.read(voiceControllerProvider).isListening) {
+      await _voice.stopListening();
+    }
+    if (!_running) return;
+    _serverVoice ??= ServerVoicePlayer(onPosition: (ms) => _lips.syncTo(ms));
+    _speakPulse?.cancel();
+    final ok = await _serverVoice!.play(mp3, onComplete: () {
+      _speakPulse?.cancel();
+      _lips.end();
+      _client?.sendTtsState(playing: false);
+      if (mounted) _avatar.idle();
+    });
+    if (!ok) {
+      _client?.sendTtsState(playing: false);
+      return;
+    }
+    if (!_serverVoice!.isPlaying) return; // cut off while it was loading
+    _client?.sendTtsState(playing: true);
+    _lips.beginTimed(text, words);
+    _avatar.setActivity(AvatarActivity.speaking);
+    // The orb face only knows loudness, so give it the same mouth.
+    _speakPulse = Timer.periodic(const Duration(milliseconds: 90), (_) {
+      _avatar.setAmplitude(0.15 + _lips.shape.open * 0.8);
+    });
+  }
+
+  void _captureGlimpse() {
+    if (!_running ||
+        !_foreground ||
+        state.micMuted ||
+        state.connection != RealtimeStatus.connected) {
+      return;
+    }
+    _ref.read(visionControllerProvider.notifier).requestFrame((jpeg) {
+      _client?.sendVisionFrame(jpeg);
+    });
   }
 
   // ------------------------------------------------------------------ //
@@ -472,6 +581,11 @@ class CompanionController extends StateNotifier<CompanionState> {
 
   /// Tap to cut in while they are speaking.
   void interrupt() {
+    if (_pendingSayText.isNotEmpty) {
+      _dropPendingLine();
+      _client?.sendTtsState(playing: false);
+    }
+    _serverVoice?.stop();
     if (_ref.read(voiceControllerProvider).isSpeaking) _voice.stopSpeaking();
   }
 

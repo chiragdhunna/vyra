@@ -55,10 +55,28 @@ void main() {
       expect(lips.shape.round, greaterThan(0.8));
     });
 
+    test('timed words follow the audio, and the player position wins', () {
+      const line = 'mm oo';
+      lips.beginTimed(line, [
+        [500, 0],
+        [1500, 3],
+      ]);
+      wait(100);
+      expect(lips.shape.open, 0);
+      wait(1410);
+      expect(lips.shape.round, greaterThan(0.8));
+      lips.syncTo(520); // playback was late
+      expect(lips.shape.round, lessThan(0.1));
+    });
+
     test('odd input never throws', () {
       for (final text in ['', '...', '123', 'नमस्ते', '🙂 hi']) {
         lips.begin(text);
         lips.onWord(999);
+        lips.beginTimed(text, [
+          [0, 0],
+          [10, 400],
+        ]);
         wait(50);
         expect(lips.shape.open, inInclusiveRange(0, 1));
       }

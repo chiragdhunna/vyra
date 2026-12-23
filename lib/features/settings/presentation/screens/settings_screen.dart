@@ -56,9 +56,9 @@ class SettingsScreen extends ConsumerWidget {
             ),
             _SettingTile(
               icon: Icons.graphic_eq_rounded,
-              title: 'Voice',
+              title: 'Phone voice',
               subtitle: settings.voiceName.isEmpty
-                  ? 'Auto (device default)'
+                  ? 'Auto. Used when the natural voice is unavailable'
                   : settings.voiceName,
               onTap: () => _pickVoice(context, ref),
             ),
@@ -82,6 +82,17 @@ class SettingsScreen extends ConsumerWidget {
             _ThemeTile(
               mode: settings.themeMode,
               onChanged: notifier.setThemeMode,
+            ),
+
+            const SizedBox(height: 16),
+            _SectionLabel('Privacy'),
+            _SwitchTile(
+              icon: Icons.visibility_outlined,
+              title: 'Let them see what you are doing',
+              subtitle: 'Sends a small camera still to your PC every so often. '
+                  'Needs a vision model there. Applies from your next call',
+              value: settings.shareGlimpses,
+              onChanged: notifier.setShareGlimpses,
             ),
 
             const SizedBox(height: 16),
@@ -416,8 +427,9 @@ class _About extends StatelessWidget {
             style: AppTextStyles.caption),
         const SizedBox(height: 6),
         Text(
-          'Camera frames never leave your phone. Your words go to the brain you '
-          'connect: your PC, OpenRouter or Gemini.',
+          'Camera frames stay on your phone unless you turn on sharing above. '
+          'Your words go to the brain you connect: your PC, OpenRouter or '
+          'Gemini. The natural voice is made by Microsoft from the reply text.',
           textAlign: TextAlign.center,
           style: AppTextStyles.caption,
         ),

@@ -118,6 +118,42 @@ class LipSync {
     _anchorTime = _now();
   }
 
+  /// Lays out [text] on known timings: `[start ms, text offset]` per word, as
+  /// reported by the voice that made the audio. Far tighter than guessing.
+  void beginTimed(String text, List<List<int>> words) {
+    begin(text);
+    if (words.isEmpty || text.isEmpty) return;
+    double planned(int offset) => _cues
+        .firstWhere((c) => c.offset >= offset, orElse: () => _cues.last)
+        .at;
+    final timed = <_Cue>[const _Cue(0, MouthShape.closed, 0)];
+    for (var i = 0; i < words.length; i++) {
+      final start = words[i][0].toDouble();
+      final from = words[i][1];
+      final last = i + 1 == words.length;
+      final to = last ? text.length + 1 : words[i + 1][1];
+      final guess = last ? 0.0 : planned(to) - planned(from);
+      // Squeeze a word to fit its slot; stretch it only a little, so a pause
+      // after it stays a pause.
+      final scale = guess <= 0
+          ? 1.0
+          : ((words[i + 1][0] - start) / guess).clamp(0.2, 1.4).toDouble();
+      final base = planned(from);
+      for (final cue in _cues) {
+        if (cue.offset < from || cue.offset >= to) continue;
+        timed.add(_Cue(start + (cue.at - base) * scale, cue.shape, cue.offset));
+      }
+    }
+    _cues = timed;
+  }
+
+  /// The player says the audio is at [ms]; follow it.
+  void syncTo(int ms) {
+    if (_anchorTime == null) return;
+    _anchorAt = ms.toDouble();
+    _anchorTime = _now();
+  }
+
   static bool _isLetter(String ch) =>
       ch.codeUnitAt(0) >= 97 && ch.codeUnitAt(0) <= 122;
 
