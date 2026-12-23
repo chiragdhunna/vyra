@@ -160,7 +160,11 @@ class ChatController extends StateNotifier<ChatState> {
       activeId: convo.id,
     );
     _ai.resetSession();
-    _avatar.react(AvatarEmotion.happy);
+    // Deferred: on first launch this runs while providers are being created,
+    // when changing another one is not allowed.
+    Future.microtask(() {
+      if (mounted) _avatar.react(AvatarEmotion.happy);
+    });
     if (persist) _persist();
   }
 

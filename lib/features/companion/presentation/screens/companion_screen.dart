@@ -2,7 +2,9 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/config/env.dart';
 import '../../../../core/providers/settings_provider.dart';
+import '../../../../core/services/screen_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_text_styles.dart';
 import '../../../avatar/presentation/widgets/vyra_avatar.dart';
@@ -12,6 +14,7 @@ import '../../../live/engine/scene_director.dart';
 import '../../../live/models/character.dart';
 import '../../../live/widgets/call_overlay.dart';
 import '../../../live/widgets/live_scene.dart';
+import '../../../live/widgets/self_view_box.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../../vision/providers/vision_provider.dart';
 import '../../../voice/providers/voice_provider.dart';
@@ -44,6 +47,7 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
     _companion = ref.read(companionControllerProvider.notifier);
     _vision = ref.read(visionControllerProvider.notifier);
     WidgetsBinding.instance.addObserver(this);
+    ScreenService.keepOn(true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _vision.start();
@@ -54,6 +58,7 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    ScreenService.keepOn(false);
     // Hang up once the widget tree has settled; providers cannot change here.
     Future.microtask(() {
       _companion.stop();
@@ -64,13 +69,48 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      _companion.setForeground(true);
-      if (_cameraOn) _vision.start();
-    } else {
-      _companion.setForeground(false);
-      _vision.stop();
+    switch (state) {
+      case AppLifecycleState.resumed:
+        if (!_away) _resume();
+      case AppLifecycleState.inactive:
+        // Only covered for a moment: a permission dialog, the notification
+        // shade. Closing the camera here is what used to leave it off.
+        break;
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+      case AppLifecycleState.detached:
+        _pause();
     }
+  }
+
+  bool _away = false; // another screen is open on top of the call
+
+  void _resume() {
+    _companion.setForeground(true);
+    if (_cameraOn) _vision.start();
+  }
+
+  void _pause() {
+    _companion.setForeground(false);
+    _vision.stop();
+  }
+
+  /// Opens another screen with the call on hold: chat has its own microphone
+  /// and the camera view its own camera, and a phone can only lend each once.
+  Future<void> _visit(Widget screen) async {
+    final backend = Env.backendUrl;
+    _away = true;
+    _pause();
+    await Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => screen));
+    _away = false;
+    if (!mounted) return;
+    if (Env.backendUrl != backend) {
+      await _companion.stop();
+      if (!mounted) return;
+      await _companion.start();
+    }
+    _resume();
   }
 
   void _openOptions() {
@@ -120,9 +160,7 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
               title: Text('Chat & tools', style: AppTextStyles.body),
               onTap: () {
                 Navigator.pop(context);
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const HomeScreen()),
-                );
+                _visit(const HomeScreen());
               },
             ),
             ListTile(
@@ -131,9 +169,7 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
               title: Text('Settings', style: AppTextStyles.body),
               onTap: () {
                 Navigator.pop(context);
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const SettingsScreen()),
-                );
+                _visit(const SettingsScreen());
               },
             ),
             const SizedBox(height: 8),
@@ -157,12 +193,8 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
   Widget _buildCall(BuildContext context) {
     final companion = ref.watch(companionControllerProvider);
     final voice = ref.watch(voiceControllerProvider);
-    // Only the camera's on/off matters here, not every detected face.
-    final cameraReady =
-        ref.watch(visionControllerProvider.select((v) => v.cameraReady));
     final character = Character.byId(
         ref.watch(settingsProvider.select((s) => s.characterId)));
-    final camera = _vision.cameraController;
     final hearing = voice.isListening && voice.partialText.isNotEmpty;
 
     return Scaffold(
@@ -185,14 +217,8 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
             captionsOn: _captionsOn,
             caption: hearing ? voice.partialText : companion.caption,
             captionIsUser: hearing || companion.captionIsUser,
-            selfView: _cameraOn && cameraReady && camera != null
-                ? FittedBox(
-                    fit: BoxFit.cover,
-                    child: SizedBox(
-                        width: 96,
-                        height: 96 * camera.value.aspectRatio,
-                        child: CameraPreview(camera)),
-                  )
+            selfView: _cameraOn
+                ? _SelfView(controller: _vision, onRetry: _vision.start)
                 : null,
             onTapScene: _companion.interrupt,
             onMute: _companion.toggleMute,
@@ -247,12 +273,8 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
               _TopBar(
                 brainLabel: companion.brainLabel,
                 online: companion.online,
-                onTools: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const HomeScreen()),
-                ),
-                onSettings: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const SettingsScreen()),
-                ),
+                onTools: () => _visit(const HomeScreen()),
+                onSettings: () => _visit(const SettingsScreen()),
               ),
               const Spacer(),
               const VyraAvatarLive(size: 300),
@@ -303,11 +325,42 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
       return 'Speaking…';
     }
     if (companion.phase == CompanionPhase.thinking) return 'Thinking…';
-    if (voice.isListening) return 'Listening…';
-    if (companion.phase == CompanionPhase.listening) {
+    // Steady on purpose: the phone's recognizer reopens itself between
+    // sentences, and that is not news to the person talking.
+    if (companion.phase == CompanionPhase.listening || voice.isListening) {
       return seesYou ? 'With you 👀' : 'Listening…';
     }
     return "I'm here";
+  }
+}
+
+/// Your own picture. Always says what the camera is doing, so a blank box is
+/// never a mystery.
+class _SelfView extends ConsumerWidget {
+  const _SelfView({required this.controller, required this.onRetry});
+
+  final VisionController controller;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final (ready, error, seesYou) = ref.watch(visionControllerProvider
+        .select((v) => (v.cameraReady, v.error, v.faceCount > 0)));
+    return SelfViewBox(
+      error: error,
+      seesYou: seesYou,
+      onRetry: onRetry,
+      preview: ready && controller.cameraController != null
+          ? FittedBox(
+              fit: BoxFit.cover,
+              child: SizedBox(
+                width: 96,
+                height: 96 * controller.cameraController!.value.aspectRatio,
+                child: CameraPreview(controller.cameraController!),
+              ),
+            )
+          : null,
+    );
   }
 }
 

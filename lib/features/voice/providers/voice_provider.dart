@@ -63,6 +63,7 @@ class VoiceController extends StateNotifier<VoiceState> {
   double _lineRate = 0.5;
   Map<String, String>? _maleVoice;
   bool _maleVoiceSearched = false;
+  int _utterance = 0; // stopping must also cancel a line still being set up
 
   TtsService get _tts => _ref.read(ttsServiceProvider);
   LipSync get _lips => _ref.read(lipSyncProvider);
@@ -174,6 +175,7 @@ class VoiceController extends StateNotifier<VoiceState> {
     if (!_ref.read(settingsProvider).ttsEnabled) return;
     // Stop the mic before talking so she never hears herself (key for the
     // hands-free / always-listening mode).
+    final utterance = ++_utterance;
     if (state.isListening) await stopListening();
     final settings = _ref.read(settingsProvider);
     final character = Character.byId(settings.characterId);
@@ -188,6 +190,13 @@ class VoiceController extends StateNotifier<VoiceState> {
     } else if (settings.voiceName.isNotEmpty) {
       await _tts.applyVoice(settings.voiceName, settings.voiceLocale);
     }
+    if (utterance != _utterance) return;
+    if (_line.isEmpty) {
+      // Nothing speakable (say, only emoji): still take and end the turn.
+      state = state.copyWith(isSpeaking: true);
+      _onSpeakComplete();
+      return;
+    }
     await _tts.speak(text);
   }
 
@@ -200,6 +209,7 @@ class VoiceController extends StateNotifier<VoiceState> {
   }
 
   Future<void> stopSpeaking() async {
+    _utterance++;
     await _tts.stop();
     _onSpeakComplete();
   }

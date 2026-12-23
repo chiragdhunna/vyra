@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -7,6 +8,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 
+import 'package:permission_handler/permission_handler.dart';
+
+import '../../../core/services/permission_service.dart';
 import '../../../core/utils/app_logger.dart';
 import '../../../services/vision/face_detection_service.dart';
 import '../../../services/vision/frame_encoder.dart';
@@ -93,6 +97,7 @@ class VisionController extends StateNotifier<VisionState> {
   // that it was superseded (e.g. the screen was left) and tear its camera down
   // instead of leaking it.
   int _session = 0;
+  Future<void> _closing = Future<void>.value();
 
   CameraController? get cameraController => _camera;
   FaceDetectionService get _service =>
@@ -106,11 +111,23 @@ class VisionController extends StateNotifier<VisionState> {
     state = state.copyWith(initializing: true, clearError: true);
     CameraController? controller;
     try {
+      // One permission dialog at a time: asked alongside the mic, Android
+      // drops one of them and the camera never opens.
+      final allowed =
+          await PermissionService.instance.request(Permission.camera);
+      if (session != _session) return;
+      if (!allowed.isGranted) {
+        state = state.copyWith(
+            initializing: false, error: 'Camera permission is off');
+        return;
+      }
+      await _closing; // let the previous session release the hardware
+      if (session != _session) return;
       final cameras = await availableCameras();
       if (session != _session) return; // superseded by stop()/start()
       if (cameras.isEmpty) {
         state = state.copyWith(
-            initializing: false, error: 'No camera available on this device.');
+            initializing: false, error: 'No camera found');
         return;
       }
       final desc = cameras.firstWhere(
@@ -155,7 +172,7 @@ class VisionController extends StateNotifier<VisionState> {
       if (session == _session) {
         state = state.copyWith(
           initializing: false,
-          error: 'Camera unavailable. Please grant camera permission.',
+          error: 'Camera is busy or unavailable',
         );
       }
     }
@@ -216,6 +233,11 @@ class VisionController extends StateNotifier<VisionState> {
         : (smile > 0.6 ? AvatarEmotion.happy : AvatarEmotion.caring);
     if (target != _lastEmotion) {
       _lastEmotion = target;
+      // Never pull a face over the top of what they are saying.
+      final busy = _ref.read(avatarControllerProvider).activity;
+      if (busy == AvatarActivity.speaking || busy == AvatarActivity.thinking) {
+        return;
+      }
       _avatar.react(target);
     }
   }
@@ -234,6 +256,8 @@ class VisionController extends StateNotifier<VisionState> {
     _camera = null;
     if (mounted) {
       state = state.copyWith(
+        initializing: false, // or a cancelled start would block the next one
+        clearError: true,
         active: false,
         cameraReady: false,
         faceCount: 0,
@@ -244,6 +268,8 @@ class VisionController extends StateNotifier<VisionState> {
       _avatar.react(AvatarEmotion.neutral, activity: AvatarActivity.idle);
     } catch (_) {}
     if (cam == null) return;
+    final released = Completer<void>();
+    _closing = released.future;
     // Always attempt to stop the stream (the isStreamingImages flag can be
     // stale, and disposing while a stream is live can leave the camera open),
     // then always dispose — dispose() is what frees the hardware and clears the
@@ -258,6 +284,7 @@ class VisionController extends StateNotifier<VisionState> {
     } catch (e) {
       AppLogger.w('camera dispose failed: $e', tag: 'Vision');
     }
+    released.complete();
   }
 
   @override

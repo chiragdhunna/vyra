@@ -110,6 +110,17 @@ class CompanionController extends StateNotifier<CompanionState> {
   DateTime _lastInteraction = DateTime.now();
   DateTime _lastSmileReact = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastListenStart = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastListenEnd = DateTime.fromMillisecondsSinceEpoch(0);
+  Duration _rearmAfter = _quickRearm;
+  static const _quickRearm = Duration(milliseconds: 400);
+
+  /// The last few turns, to remind the backend after a dropped connection.
+  final List<Map<String, String>> _turns = [];
+
+  void _remember(String role, String text) {
+    _turns.add({'role': role, 'content': text});
+    if (_turns.length > 16) _turns.removeAt(0);
+  }
 
   static const _standaloneSmileLines = [
     'I love that smile!',
@@ -141,6 +152,9 @@ class CompanionController extends StateNotifier<CompanionState> {
     _spokeOnce = false;
     _lastPresent = false;
     _nudges = 0;
+    _turns.clear();
+    _tick?.cancel();
+    _tick = Timer.periodic(const Duration(seconds: 2), (_) => _onTick());
 
     if (Env.hasBackend) {
       state = state.copyWith(
@@ -149,8 +163,19 @@ class CompanionController extends StateNotifier<CompanionState> {
         brainLabel: 'connecting…',
         caption: '',
       );
-      _client = RealtimeClient(onEvent: _onEvent, onStatus: _onStatus);
-      await _client!.connect(
+      late final RealtimeClient client;
+      // Events from a call that has already ended must not touch the next one.
+      client = RealtimeClient(
+        onEvent: (event) {
+          if (identical(client, _client)) _onEvent(event);
+        },
+        onStatus: (status) {
+          if (identical(client, _client)) _onStatus(status);
+        },
+        history: () => List.of(_turns),
+      );
+      _client = client;
+      await client.connect(
         userName: _ref.read(storageServiceProvider).userName,
         greet: true,
         character: _character.id,
@@ -166,35 +191,59 @@ class CompanionController extends StateNotifier<CompanionState> {
       _lastInteraction =
           DateTime.now().subtract(const Duration(seconds: 12));
     }
-    _tick?.cancel();
-    _tick = Timer.periodic(const Duration(seconds: 2), (_) => _onTick());
   }
 
   Future<void> stop() async {
-    _running = false;
-    _tick?.cancel();
-    _tick = null;
-    _frameTimer?.cancel();
-    _frameTimer = null;
-    _speakPulse?.cancel();
-    _dropPendingLine();
-    await _serverVoice?.dispose();
-    _serverVoice = null;
-    await _stopMic();
-    await _client?.close();
-    _client = null;
-    await _voice.stopListening();
-    await _voice.stopSpeaking();
+    if (!_running) return;
+    final released = _release();
+    _lips.end();
     _avatar.idle();
+    await Future.wait(
+        [...released, _voice.stopListening(), _voice.stopSpeaking()]);
   }
 
+  /// Lets go of everything before waiting for any of it, so calling again
+  /// straight away starts clean instead of being torn down by this hang-up.
+  List<Future<void>> _release() {
+    _running = false;
+    _tick?.cancel();
+    _frameTimer?.cancel();
+    _speakPulse?.cancel();
+    _dropPendingLine();
+    final (voice, mic, client) = (_serverVoice, _mic, _client);
+    _serverVoice = null;
+    _mic = null;
+    _client = null;
+    return [
+      if (voice != null) voice.dispose(),
+      if (mic != null) mic.dispose(),
+      if (client != null) client.close(),
+    ];
+  }
+
+  /// Off while the app is hidden or another screen needs the mic.
   void setForeground(bool foreground) {
+    if (_foreground == foreground) return;
     _foreground = foreground;
+    if (!_running) return;
     if (!foreground) {
+      _client?.sendMicState(muted: true); // or they would talk to nobody
+      interrupt();
       _stopMic();
       _voice.stopListening();
-    } else if (_running && state.mode == CompanionMode.backendLive) {
+      return;
+    }
+    _lastInteraction = DateTime.now();
+    if (!state.micMuted) _client?.sendMicState(muted: false);
+    _openEars();
+  }
+
+  /// Opens whichever ears this call uses, if they should be open.
+  void _openEars() {
+    if (state.mode == CompanionMode.backendLive) {
       _startMicIfNeeded();
+    } else {
+      _armDeviceListening();
     }
   }
 
@@ -235,11 +284,16 @@ class CompanionController extends StateNotifier<CompanionState> {
           phase: CompanionPhase.listening,
         );
         if (_activity != null) _client?.sendScene(_activity!.label);
-        if (serverStt) {
-          _startMicIfNeeded();
-        } else {
-          _armDeviceListening();
+        if (state.micMuted || !_foreground) {
+          _client?.sendMicState(muted: true);
         }
+        // A new session knows nothing of what the camera already saw.
+        if (_lastPresent) {
+          _client?.sendVision(
+              present: true, smiling: _lastSmiling, eyesOpen: _lastEyesOpen);
+        }
+        if (serverStt) _voice.stopListening();
+        _openEars();
         _frameTimer?.cancel();
         if (visionFrames && _ref.read(settingsProvider).shareGlimpses) {
           // Situational sight: ship one small glimpse frame periodically.
@@ -269,12 +323,18 @@ class CompanionController extends StateNotifier<CompanionState> {
             break;
         }
       case UserFinal(:final text):
+        _remember('user', text);
         _lastInteraction = DateTime.now();
         state = state.copyWith(caption: text, captionIsUser: true);
       case AssistantSay(:final text, :final emotion, :final gesture):
         _lastInteraction = DateTime.now();
         _spokeOnce = true;
+        _remember('assistant', text);
         state = state.copyWith(caption: text);
+        if (!_foreground) {
+          _client?.sendTtsState(playing: false);
+          break;
+        }
         _avatar.react(AvatarEmotion.fromTag(emotion));
         if (gesture.isNotEmpty) {
           _avatar.playGesture(gesture,
@@ -344,17 +404,23 @@ class CompanionController extends StateNotifier<CompanionState> {
     if (!_running) return;
     _serverVoice ??= ServerVoicePlayer(onPosition: (ms) => _lips.syncTo(ms));
     _speakPulse?.cancel();
-    final ok = await _serverVoice!.play(mp3, onComplete: () {
+    final player = _serverVoice!;
+    final ok = await player.play(mp3,
+        longest: Duration(
+            milliseconds: words.isEmpty ? 90000 : words.last[0] + 6000),
+        onComplete: () {
+      if (!identical(player, _serverVoice)) return; // that call is over
       _speakPulse?.cancel();
       _lips.end();
       _client?.sendTtsState(playing: false);
       if (mounted) _avatar.idle();
     });
+    if (!identical(player, _serverVoice)) return;
     if (!ok) {
-      _client?.sendTtsState(playing: false);
+      await _voice.speak(text); // the phone's own voice, rather than silence
       return;
     }
-    if (!_serverVoice!.isPlaying) return; // cut off while it was loading
+    if (!player.isPlaying) return; // cut off while it was loading
     _client?.sendTtsState(playing: true);
     _lips.beginTimed(text, words);
     _avatar.setActivity(AvatarActivity.speaking);
@@ -383,15 +449,17 @@ class CompanionController extends StateNotifier<CompanionState> {
     if (state.mode != CompanionMode.backendLive ||
         state.micMuted ||
         !_foreground ||
-        !_running) {
+        !_running ||
+        state.connection != RealtimeStatus.connected) {
       return;
     }
-    _mic ??= MicStreamer();
-    if (_mic!.isRunning) return;
-    final ok = await _mic!.start(_onPcm);
-    if (!ok && mounted) {
+    final mic = _mic ??= MicStreamer();
+    if (mic.isRunning) return;
+    final ok = await mic.start(_onPcm);
+    if (!ok && mounted && identical(mic, _mic)) {
       state = state.copyWith(
-        caption: 'I need microphone access to hear you — check permissions?',
+        caption: 'I can\'t hear you. Allow the microphone for this app in '
+            'your phone\'s settings.',
       );
     }
   }
@@ -425,6 +493,12 @@ class CompanionController extends StateNotifier<CompanionState> {
   /// Turn-based device mic (hybrid + standalone modes).
   void _armDeviceListening() {
     if (!_running || !_foreground || state.micMuted) return;
+    if (state.mode == CompanionMode.backendLive) return;
+    if (state.mode == CompanionMode.backendHybrid &&
+        (state.phase != CompanionPhase.listening ||
+            state.connection != RealtimeStatus.connected)) {
+      return;
+    }
     final voice = _ref.read(voiceControllerProvider);
     final responding = state.mode == CompanionMode.standalone &&
         _ref.read(chatControllerProvider).isResponding;
@@ -434,10 +508,7 @@ class CompanionController extends StateNotifier<CompanionState> {
         !voice.sttAvailable) {
       return;
     }
-    if (DateTime.now().difference(_lastListenStart) <
-        const Duration(milliseconds: 800)) {
-      return;
-    }
+    if (DateTime.now().difference(_lastListenEnd) < _rearmAfter) return;
     _lastListenStart = DateTime.now();
     _voice.startListening(onFinal: _onDeviceHeard);
   }
@@ -446,6 +517,7 @@ class CompanionController extends StateNotifier<CompanionState> {
     _nudges = 0;
     _lastInteraction = DateTime.now();
     if (state.backendMode) {
+      _remember('user', text);
       state = state.copyWith(caption: text, captionIsUser: true);
       _client?.sendUserText(text);
     } else {
@@ -458,6 +530,20 @@ class CompanionController extends StateNotifier<CompanionState> {
   // ------------------------------------------------------------------ //
   void onVoiceChanged(VoiceState? previous, VoiceState next) {
     if (!_running) return;
+    if ((previous?.isListening ?? false) && !next.isListening) {
+      // Android's recognizer ends itself after every pause. Reopen it soon,
+      // but back off if it keeps failing at once (no network, no service).
+      _lastListenEnd = DateTime.now();
+      final lasted = _lastListenEnd.difference(_lastListenStart);
+      _rearmAfter = lasted > const Duration(milliseconds: 1200)
+          ? _quickRearm
+          : Duration(
+              milliseconds:
+                  (_rearmAfter.inMilliseconds * 2).clamp(400, 10000));
+      Future.delayed(_rearmAfter + const Duration(milliseconds: 50), () {
+        if (mounted) _armDeviceListening();
+      });
+    }
     final wasSpeaking = previous?.isSpeaking ?? false;
     if (state.backendMode) {
       if (!wasSpeaking && next.isSpeaking) {
@@ -534,13 +620,30 @@ class CompanionController extends StateNotifier<CompanionState> {
   // ------------------------------------------------------------------ //
   void _onTick() {
     if (!_running || !_foreground || state.micMuted) return;
+    if (state.mode == CompanionMode.backendLive) {
+      // The mic must be open for the whole call. If another app took it, or
+      // the stream died quietly, take it back.
+      final mic = _mic;
+      if (mic != null && !mic.isAlive) {
+        AppLogger.w('Mic went quiet; reopening', tag: 'Mic');
+        mic.stop().then((_) => _startMicIfNeeded());
+      } else if (mic == null) {
+        _startMicIfNeeded();
+      }
+      return;
+    }
+    if (state.mode == CompanionMode.backendHybrid) {
+      _armDeviceListening();
+      return;
+    }
     if (state.mode == CompanionMode.standalone) {
       final voice = _ref.read(voiceControllerProvider);
       final responding = _ref.read(chatControllerProvider).isResponding;
       if (voice.isListening || voice.isSpeaking || responding) return;
-      if (_nudges >= 3) return; // she's said enough; wait for the user
-      if (DateTime.now().difference(_lastInteraction) >=
-          const Duration(seconds: 15)) {
+      // After three openers they wait for you, with the mic still open.
+      if (_nudges < 3 &&
+          DateTime.now().difference(_lastInteraction) >=
+              const Duration(seconds: 15)) {
         _nudges++;
         _sayStandalone(
           _standaloneOpeners[_rng.nextInt(_standaloneOpeners.length)],
@@ -585,7 +688,7 @@ class CompanionController extends StateNotifier<CompanionState> {
       _dropPendingLine();
       _client?.sendTtsState(playing: false);
     }
-    _serverVoice?.stop();
+    if (_serverVoice?.isPlaying ?? false) _serverVoice!.stop();
     if (_ref.read(voiceControllerProvider).isSpeaking) _voice.stopSpeaking();
   }
 
@@ -618,7 +721,7 @@ class CompanionController extends StateNotifier<CompanionState> {
 
   @override
   void dispose() {
-    stop();
+    _release(); // other providers may already be gone, so leave them be
     super.dispose();
   }
 }

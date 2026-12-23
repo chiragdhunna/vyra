@@ -18,6 +18,7 @@ class RealtimeClient {
   RealtimeClient({
     required this.onEvent,
     required this.onStatus,
+    this.history,
     String? wsUrl,
     String? apiKey,
   })  : _wsUrl = wsUrl ?? Env.backendWsUrl,
@@ -25,6 +26,9 @@ class RealtimeClient {
 
   final void Function(RealtimeEvent event) onEvent;
   final void Function(RealtimeStatus status) onStatus;
+
+  /// What has been said so far, sent along when a dropped call reconnects.
+  final List<Map<String, String>> Function()? history;
   final String _wsUrl;
   final String _apiKey;
 
@@ -37,6 +41,7 @@ class RealtimeClient {
 
   String? _userName;
   bool _greet = true;
+  bool _metBefore = false;
   bool _clientStt = false;
   String? _character;
 
@@ -69,13 +74,19 @@ class RealtimeClient {
     );
     try {
       final channel = WebSocketChannel.connect(uri);
-      await channel.ready;
+      await channel.ready.timeout(const Duration(seconds: 8));
+      if (_closed) {
+        // They hung up while we were still dialling.
+        unawaited(channel.sink.close());
+        return;
+      }
       _channel = channel;
       channel.sink.add(ClientEvents.sessionStart(
         userName: _userName,
-        greet: _greet,
+        greet: _greet && !_metBefore,
         clientStt: _clientStt,
         character: _character,
+        history: _metBefore ? history?.call() ?? const [] : const [],
       ));
       _subscription = channel.stream.listen(
         _onFrame,
@@ -86,6 +97,7 @@ class RealtimeClient {
         },
         cancelOnError: true,
       );
+      _metBefore = true;
       _attempt = 0;
       _setStatus(RealtimeStatus.connected);
       _pingTimer?.cancel();
@@ -170,9 +182,11 @@ class RealtimeClient {
     _closed = true;
     _reconnectTimer?.cancel();
     _pingTimer?.cancel();
-    await _subscription?.cancel();
-    await _channel?.sink.close();
+    final channel = _channel;
     _channel = null;
+    unawaited(_subscription?.cancel() ?? Future<void>.value());
+    // A dead network can hold a polite goodbye forever; do not wait on it.
+    unawaited(channel?.sink.close() ?? Future<void>.value());
     _setStatus(RealtimeStatus.disconnected);
   }
 }

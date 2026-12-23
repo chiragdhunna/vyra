@@ -163,6 +163,7 @@ abstract final class ClientEvents {
     bool greet = true,
     bool clientStt = false,
     String? character,
+    List<Map<String, String>> history = const [],
   }) =>
       jsonEncode({
         'type': 'session.start',
@@ -171,6 +172,7 @@ abstract final class ClientEvents {
         'greet': greet,
         'client_stt': clientStt,
         if (character != null) 'character': character,
+        if (history.isNotEmpty) 'history': history,
       });
 
   static String visionState({
