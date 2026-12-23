@@ -62,6 +62,11 @@ sealed class RealtimeEvent {
                   (map['audio_b64'] as String).isNotEmpty
               ? base64Decode(map['audio_b64'] as String)
               : null,
+          words: [
+            for (final w in (map['words'] as List?) ?? const [])
+              if (w is List && w.length == 2 && w[0] is num && w[1] is num)
+                [(w[0] as num).toInt(), (w[1] as num).toInt()],
+          ],
         );
       case 'tts.interrupt':
         return TtsInterrupt((map['id'] as num?)?.toInt() ?? 0);
@@ -130,7 +135,10 @@ class AssistantSay extends RealtimeEvent {
 class AssistantAudio extends RealtimeEvent {
   final int id;
   final Uint8List? audio;
-  const AssistantAudio({required this.id, this.audio});
+
+  /// `[start ms, text offset]` for each word, for the lips.
+  final List<List<int>> words;
+  const AssistantAudio({required this.id, this.audio, this.words = const []});
 }
 
 class TtsInterrupt extends RealtimeEvent {
@@ -154,6 +162,7 @@ abstract final class ClientEvents {
     int sampleRate = 16000,
     bool greet = true,
     bool clientStt = false,
+    String? character,
   }) =>
       jsonEncode({
         'type': 'session.start',
@@ -161,6 +170,7 @@ abstract final class ClientEvents {
         'sample_rate': sampleRate,
         'greet': greet,
         'client_stt': clientStt,
+        if (character != null) 'character': character,
       });
 
   static String visionState({
@@ -188,6 +198,9 @@ abstract final class ClientEvents {
 
   static String micState({required bool muted}) =>
       jsonEncode({'type': 'mic.state', 'muted': muted});
+
+  static String sceneState(String activity) =>
+      jsonEncode({'type': 'scene.state', 'activity': activity});
 
   static String ping() => jsonEncode({'type': 'ping'});
 }

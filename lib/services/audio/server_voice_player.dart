@@ -5,15 +5,21 @@ import 'package:audioplayers/audioplayers.dart';
 
 import '../../core/utils/app_logger.dart';
 
-/// Plays Vyra's neural voice — MP3 utterances synthesized on the backend
+/// Plays a character's neural voice — MP3 utterances synthesized on the backend
 /// (Edge neural TTS) and shipped over the websocket. This is what replaces
-/// the robotic device engine: a genuinely natural female voice.
+/// the robotic device engine: a genuinely natural voice.
 ///
 /// One utterance at a time; [stop] cuts speech instantly (barge-in).
 class ServerVoicePlayer {
-  ServerVoicePlayer() {
+  ServerVoicePlayer({this.onPosition}) {
     _player.onPlayerComplete.listen((_) => _finish());
+    _player.onPositionChanged.listen((at) {
+      if (_playing) onPosition?.call(at.inMilliseconds);
+    });
   }
+
+  /// Where playback really is, so the lips can stay with it.
+  final void Function(int ms)? onPosition;
 
   final AudioPlayer _player = AudioPlayer();
   void Function()? _onComplete;

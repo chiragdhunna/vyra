@@ -16,6 +16,8 @@ class AppSettings {
   final String voiceName; // '' = engine default
   final String voiceLocale;
   final double voicePitch;
+  final bool shareGlimpses;
+  final String characterId; // see Character.all
 
   const AppSettings({
     required this.themeMode,
@@ -27,6 +29,8 @@ class AppSettings {
     this.voiceName = '',
     this.voiceLocale = '',
     this.voicePitch = 1.25,
+    this.characterId = 'vyra',
+    this.shareGlimpses = false,
   });
 
   bool get animeAvatar => avatarStyle == 'anime';
@@ -41,6 +45,8 @@ class AppSettings {
     String? voiceName,
     String? voiceLocale,
     double? voicePitch,
+    String? characterId,
+    bool? shareGlimpses,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -52,6 +58,8 @@ class AppSettings {
       voiceName: voiceName ?? this.voiceName,
       voiceLocale: voiceLocale ?? this.voiceLocale,
       voicePitch: voicePitch ?? this.voicePitch,
+      characterId: characterId ?? this.characterId,
+      shareGlimpses: shareGlimpses ?? this.shareGlimpses,
     );
   }
 }
@@ -73,6 +81,8 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         voiceName: s.voiceName,
         voiceLocale: s.voiceLocale,
         voicePitch: s.voicePitch,
+        characterId: s.characterId,
+        shareGlimpses: s.shareGlimpses,
       );
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -103,6 +113,16 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setAvatarStyle(String style) async {
     await _storage.setAvatarStyle(style);
     state = state.copyWith(avatarStyle: style);
+  }
+
+  Future<void> setCharacter(String id) async {
+    await _storage.setCharacterId(id);
+    state = state.copyWith(characterId: id);
+  }
+
+  Future<void> setShareGlimpses(bool value) async {
+    await _storage.setShareGlimpses(value);
+    state = state.copyWith(shareGlimpses: value);
   }
 
   Future<void> setVoice(String name, String locale) async {

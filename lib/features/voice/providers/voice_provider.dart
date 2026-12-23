@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,12 +6,17 @@ import 'package:permission_handler/permission_handler.dart';
 
 import '../../../core/providers/settings_provider.dart';
 import '../../../core/services/permission_service.dart';
+import '../../../services/voice/lip_sync.dart';
 import '../../../services/voice/stt_service.dart';
 import '../../../services/voice/tts_service.dart';
 import '../../avatar/providers/avatar_provider.dart';
+import '../../live/models/character.dart';
 
 final ttsServiceProvider = Provider<TtsService>((ref) => TtsService.instance);
 final sttServiceProvider = Provider<SttService>((ref) => SttService.instance);
+
+/// The mouth of whoever is speaking, read every frame by the live scene.
+final lipSyncProvider = Provider<LipSync>((ref) => LipSync());
 
 @immutable
 class VoiceState {
@@ -43,8 +47,8 @@ class VoiceState {
 }
 
 /// The bridge between Vyra's ears (STT), her voice (TTS) and her face: while
-/// listening it feeds mic levels to the avatar; while speaking it pulses the
-/// mouth (flutter_tts gives no audio levels, so we simulate a natural cadence).
+/// listening it feeds mic levels to the avatar; while speaking it drives
+/// [LipSync] from the words the speech engine reports.
 class VoiceController extends StateNotifier<VoiceState> {
   VoiceController(this._ref) : super(const VoiceState()) {
     _init();
@@ -55,9 +59,13 @@ class VoiceController extends StateNotifier<VoiceState> {
   String _heard = ''; // latest recognized text this session
   bool _delivered = true; // whether _heard was already sent (or discarded)
   Timer? _speakPulse;
-  final math.Random _rng = math.Random();
+  String _line = ''; // what is being said, for the lips
+  double _lineRate = 0.5;
+  Map<String, String>? _maleVoice;
+  bool _maleVoiceSearched = false;
 
   TtsService get _tts => _ref.read(ttsServiceProvider);
+  LipSync get _lips => _ref.read(lipSyncProvider);
   SttService get _stt => _ref.read(sttServiceProvider);
   AvatarController get _avatar => _ref.read(avatarControllerProvider.notifier);
 
@@ -65,6 +73,7 @@ class VoiceController extends StateNotifier<VoiceState> {
     await _tts.init(
       onStart: _onSpeakStart,
       onComplete: _onSpeakComplete,
+      onWord: (offset) => _lips.onWord(offset),
       rate: _ref.read(settingsProvider).speechRate,
     );
     await _applyPreferredVoice();
@@ -167,12 +176,27 @@ class VoiceController extends StateNotifier<VoiceState> {
     // hands-free / always-listening mode).
     if (state.isListening) await stopListening();
     final settings = _ref.read(settingsProvider);
-    await _tts.setRate(settings.speechRate);
-    await _tts.setPitch(settings.voicePitch);
-    if (settings.voiceName.isNotEmpty) {
+    final character = Character.byId(settings.characterId);
+    _line = TtsService.spoken(text);
+    _lineRate =
+        (settings.speechRate * character.pace).clamp(0.1, 1.0).toDouble();
+    await _tts.setRate(_lineRate);
+    await _tts.setPitch(settings.voicePitch * character.pitch);
+    final voice = character.masculineVoice ? await _findMaleVoice() : null;
+    if (voice != null) {
+      await _tts.applyVoice(voice['name']!, voice['locale']!);
+    } else if (settings.voiceName.isNotEmpty) {
       await _tts.applyVoice(settings.voiceName, settings.voiceLocale);
     }
     await _tts.speak(text);
+  }
+
+  Future<Map<String, String>?> _findMaleVoice() async {
+    if (!_maleVoiceSearched) {
+      _maleVoice = TtsService.pickMale(await _tts.englishVoices());
+      _maleVoiceSearched = true;
+    }
+    return _maleVoice;
   }
 
   Future<void> stopSpeaking() async {
@@ -184,14 +208,17 @@ class VoiceController extends StateNotifier<VoiceState> {
     state = state.copyWith(isSpeaking: true);
     _avatar.setActivity(AvatarActivity.speaking);
     _speakPulse?.cancel();
-    _speakPulse = Timer.periodic(const Duration(milliseconds: 120), (_) {
-      _avatar.setAmplitude(0.3 + _rng.nextDouble() * 0.6);
+    _lips.begin(_line, rate: _lineRate);
+    // The orb face only knows loudness, so give it the same mouth.
+    _speakPulse = Timer.periodic(const Duration(milliseconds: 90), (_) {
+      _avatar.setAmplitude(0.15 + _lips.shape.open * 0.8);
     });
   }
 
   void _onSpeakComplete() {
     _speakPulse?.cancel();
     _speakPulse = null;
+    _lips.end();
     if (mounted) state = state.copyWith(isSpeaking: false);
     _avatar.idle();
   }

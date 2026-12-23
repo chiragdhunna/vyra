@@ -72,6 +72,17 @@ class StorageService {
   Future<void> setAvatarStyle(String v) =>
       _settings.put(AppConstants.keyAvatarStyle, v);
 
+  String get characterId =>
+      _settings.get(AppConstants.keyCharacter, defaultValue: 'vyra') as String;
+  Future<void> setCharacterId(String v) =>
+      _settings.put(AppConstants.keyCharacter, v);
+
+  /// Off unless the user turns it on: sends small camera stills to their PC.
+  bool get shareGlimpses =>
+      _settings.get(AppConstants.keyShareGlimpses, defaultValue: false) as bool;
+  Future<void> setShareGlimpses(bool v) =>
+      _settings.put(AppConstants.keyShareGlimpses, v);
+
   String get voiceName =>
       _settings.get(AppConstants.keyVoiceName, defaultValue: '') as String;
   String get voiceLocale =>

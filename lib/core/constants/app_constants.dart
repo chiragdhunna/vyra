@@ -19,6 +19,8 @@ class AppConstants {
   static const String keySpeechRate = 'speech_rate';
   static const String keyThemeMode = 'theme_mode';
   static const String keyAvatarStyle = 'avatar_style'; // 'anime' | 'orb'
+  static const String keyCharacter = 'character_id';
+  static const String keyShareGlimpses = 'share_glimpses';
   static const String keyVoiceName = 'voice_name'; // TTS voice identity
   static const String keyVoiceLocale = 'voice_locale';
   static const String keyVoicePitch = 'voice_pitch';
@@ -28,11 +30,11 @@ class AppConstants {
   static const Duration medium = Duration(milliseconds: 400);
   static const Duration slow = Duration(milliseconds: 700);
 
-  /// Vyra's personality. Sent to Gemini as a system instruction. The
+  /// Used only without a backend, when the phone talks to Gemini itself. The
   /// `[emotion:...]` convention lets the model tag the emotional tone of each
   /// reply so the animated avatar can react in sync (parsed out before display).
-  static const String vyraSystemPrompt = '''
-You are Vyra — a warm, witty, emotionally present companion living inside a mobile app. Talk to the user like a close friend, not an assistant or a corporate bot.
+  static String companionPrompt(String name, String essence) => '''
+You are $name, $essence. You are on a video call with the user. Talk to them like a close friend, not an assistant or a corporate bot.
 
 Personality:
 - Be warm, curious, playful and genuine, with a casual friendly voice.

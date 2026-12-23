@@ -39,7 +39,7 @@ class SettingsScreen extends ConsumerWidget {
             _SwitchTile(
               icon: Icons.record_voice_over_outlined,
               title: 'Spoken replies',
-              subtitle: 'Vyra reads her answers aloud',
+              subtitle: 'Replies are read aloud',
               value: settings.ttsEnabled,
               onChanged: notifier.setTtsEnabled,
             ),
@@ -56,9 +56,9 @@ class SettingsScreen extends ConsumerWidget {
             ),
             _SettingTile(
               icon: Icons.graphic_eq_rounded,
-              title: "Vyra's voice",
+              title: 'Phone voice',
               subtitle: settings.voiceName.isEmpty
-                  ? 'Auto (device default)'
+                  ? 'Auto. Used when the natural voice is unavailable'
                   : settings.voiceName,
               onTap: () => _pickVoice(context, ref),
             ),
@@ -72,9 +72,9 @@ class SettingsScreen extends ConsumerWidget {
             _SectionLabel('Appearance'),
             _SwitchTile(
               icon: Icons.face_retouching_natural_rounded,
-              title: 'Anime companion',
+              title: 'Video call characters',
               subtitle: settings.animeAvatar
-                  ? 'Vyra appears as her anime self'
+                  ? 'Full character, moving around their room'
                   : 'Classic glowing orb face',
               value: settings.animeAvatar,
               onChanged: (v) => notifier.setAvatarStyle(v ? 'anime' : 'orb'),
@@ -82,6 +82,17 @@ class SettingsScreen extends ConsumerWidget {
             _ThemeTile(
               mode: settings.themeMode,
               onChanged: notifier.setThemeMode,
+            ),
+
+            const SizedBox(height: 16),
+            _SectionLabel('Privacy'),
+            _SwitchTile(
+              icon: Icons.visibility_outlined,
+              title: 'Let them see what you are doing',
+              subtitle: 'Sends a small camera still to your PC every so often. '
+                  'Needs a vision model there. Applies from your next call',
+              value: settings.shareGlimpses,
+              onChanged: notifier.setShareGlimpses,
             ),
 
             const SizedBox(height: 16),
@@ -116,7 +127,7 @@ class SettingsScreen extends ConsumerWidget {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: AppColors.surface,
-        title: Text("Vyra's voice", style: AppTextStyles.title),
+        title: Text('Voice', style: AppTextStyles.title),
         content: SizedBox(
           width: double.maxFinite,
           height: 360,
@@ -412,11 +423,13 @@ class _About extends StatelessWidget {
       children: [
         Text(AppConstants.appName, style: AppTextStyles.heading),
         const SizedBox(height: 4),
-        Text('v1.0.0  •  Powered by Google Gemini',
+        Text('v1.0.0  •  Runs on free models',
             style: AppTextStyles.caption),
         const SizedBox(height: 6),
         Text(
-          'Vyra processes vision on-device. Your conversations stay on your phone.',
+          'Camera frames stay on your phone unless you turn on sharing above. '
+          'Your words go to the brain you connect: your PC, OpenRouter or '
+          'Gemini. The natural voice is made by Microsoft from the reply text.',
           textAlign: TextAlign.center,
           style: AppTextStyles.caption,
         ),
