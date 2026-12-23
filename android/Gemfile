@@ -2,5 +2,9 @@ source "https://rubygems.org"
 
 gem "fastlane"
 
+# 1.x sends file uploads without a Content-Length, which crashes the Firebase
+# App Distribution plugin ("Content-Length not given ...").
+gem "google-apis-core", "~> 0.18.0"
+
 plugins_path = File.join(File.dirname(__FILE__), 'fastlane', 'Pluginfile')
 eval_gemfile(plugins_path) if File.exist?(plugins_path)

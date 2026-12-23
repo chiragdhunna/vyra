@@ -45,13 +45,21 @@ platform :android do
     # Get the latest commit message
     changelog = sh("git log -1 --pretty=%B").strip
 
-    firebase_app_distribution(
-      app: "1:233962587677:android:378948cbf60a46063c28f4",
-      service_credentials_file: ENV["FIREBASE_SERVICE_ACCOUNT_FILE"],
-      apk_path: "../build/app/outputs/flutter-apk/app-prod-release.apk",
-      testers: "chiragdhunna2468@gmail.com",
-      release_notes: changelog # Pass commit message as release notes
-    )
+    # The APK is already built, so a Firebase problem should not stop the
+    # GitHub release. It shows up as a warning on the run instead.
+    begin
+      firebase_app_distribution(
+        app: "1:233962587677:android:378948cbf60a46063c28f4",
+        service_credentials_file: ENV["FIREBASE_SERVICE_ACCOUNT_FILE"],
+        apk_path: "../build/app/outputs/flutter-apk/app-prod-release.apk",
+        testers: "chiragdhunna2468@gmail.com",
+        release_notes: changelog # Pass commit message as release notes
+      )
+    rescue StandardError => e
+      reason = e.message.lines.first.to_s.strip
+      UI.error("Firebase upload failed: #{reason}")
+      puts "::warning title=Firebase upload failed::#{reason}"
+    end
   end
 
 
