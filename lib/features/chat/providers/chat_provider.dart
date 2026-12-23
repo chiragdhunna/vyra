@@ -23,10 +23,14 @@ final geminiServiceProvider =
 /// vyra-backend on your LAN (which picks Ollama or a cloud model from ITS
 /// .env); otherwise the original direct-Gemini mode is used.
 final aiEngineProvider = Provider<AiEngine>(
-  (ref) => Env.hasBackend
-      ? BackendAiService(
-          character: () => ref.read(settingsProvider).characterId)
-      : ref.read(geminiServiceProvider),
+  (ref) {
+    // Typing a new address in Settings switches brains straight away.
+    ref.watch(settingsProvider.select((s) => s.backendUrl));
+    return Env.hasBackend
+        ? BackendAiService(
+            character: () => ref.read(settingsProvider).characterId)
+        : ref.read(geminiServiceProvider);
+  },
 );
 
 @immutable
@@ -86,9 +90,18 @@ class ChatController extends StateNotifier<ChatState> {
   Character get _character =>
       Character.byId(_ref.read(settingsProvider).characterId);
 
+  AiEngine? _engine;
+
   AiEngine get _ai {
     final engine = _ref.read(aiEngineProvider);
     if (engine is GeminiService) engine.character = _character;
+    if (_engine != null && !identical(_engine, engine)) {
+      // A different brain took over: hand it the conversation so far.
+      engine.seedHistory([
+        for (final m in state.messages) (isUser: m.isUser, text: m.text),
+      ]);
+    }
+    _engine = engine;
     return engine;
   }
   AvatarController get _avatar => _ref.read(avatarControllerProvider.notifier);
@@ -180,13 +193,14 @@ class ChatController extends StateNotifier<ChatState> {
     if (trimmed.isEmpty || state.isResponding) return;
     if (state.active == null) _startFresh();
 
+    final ai = _ai;
     final userMsg = ChatMessage.user(trimmed);
     _updateActive((c) => c.addMessage(userMsg));
     state = state.copyWith(isResponding: true);
     _avatar.setActivity(AvatarActivity.thinking);
     _persist();
 
-    final reply = await _ai.send(trimmed);
+    final reply = await ai.send(trimmed);
     final emotion = AvatarEmotion.fromTag(reply.emotion);
     final vyraMsg = ChatMessage.vyra(
       reply.text,

@@ -77,6 +77,12 @@ class StorageService {
   Future<void> setCharacterId(String v) =>
       _settings.put(AppConstants.keyCharacter, v);
 
+  /// Address of the PC running vyra-backend; empty = use `.env`.
+  String get backendUrl =>
+      _settings.get(AppConstants.keyBackendUrl, defaultValue: '') as String;
+  Future<void> setBackendUrl(String v) =>
+      _settings.put(AppConstants.keyBackendUrl, v);
+
   /// Off unless the user turns it on: sends small camera stills to their PC.
   bool get shareGlimpses =>
       _settings.get(AppConstants.keyShareGlimpses, defaultValue: false) as bool;

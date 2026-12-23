@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../services/service_providers.dart';
+import '../config/env.dart';
 import '../../services/storage/storage_service.dart';
 
 /// Immutable snapshot of the user's preferences.
@@ -17,6 +18,7 @@ class AppSettings {
   final String voiceLocale;
   final double voicePitch;
   final bool shareGlimpses;
+  final String backendUrl; // '' = whatever .env says
   final String characterId; // see Character.all
 
   const AppSettings({
@@ -31,6 +33,7 @@ class AppSettings {
     this.voicePitch = 1.25,
     this.characterId = 'vyra',
     this.shareGlimpses = false,
+    this.backendUrl = '',
   });
 
   bool get animeAvatar => avatarStyle == 'anime';
@@ -47,6 +50,7 @@ class AppSettings {
     double? voicePitch,
     String? characterId,
     bool? shareGlimpses,
+    String? backendUrl,
   }) {
     return AppSettings(
       themeMode: themeMode ?? this.themeMode,
@@ -60,6 +64,7 @@ class AppSettings {
       voicePitch: voicePitch ?? this.voicePitch,
       characterId: characterId ?? this.characterId,
       shareGlimpses: shareGlimpses ?? this.shareGlimpses,
+      backendUrl: backendUrl ?? this.backendUrl,
     );
   }
 }
@@ -83,6 +88,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
         voicePitch: s.voicePitch,
         characterId: s.characterId,
         shareGlimpses: s.shareGlimpses,
+        backendUrl: s.backendUrl,
       );
 
   Future<void> setThemeMode(ThemeMode mode) async {
@@ -118,6 +124,13 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setCharacter(String id) async {
     await _storage.setCharacterId(id);
     state = state.copyWith(characterId: id);
+  }
+
+  /// [url] must already be normalized (see [Env.normalizeBackendUrl]).
+  Future<void> setBackendUrl(String url) async {
+    await _storage.setBackendUrl(url);
+    Env.backendOverride = url;
+    state = state.copyWith(backendUrl: url);
   }
 
   Future<void> setShareGlimpses(bool value) async {

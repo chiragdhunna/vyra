@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:http/http.dart' as http;
 
+import '../../../../core/config/env.dart';
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/providers/settings_provider.dart';
 import '../../../../services/voice/tts_service.dart';
@@ -32,6 +34,17 @@ class SettingsScreen extends ConsumerWidget {
               title: 'Your name',
               subtitle: settings.userName.isEmpty ? 'Not set' : settings.userName,
               onTap: () => _editName(context, ref, settings.userName),
+            ),
+
+            const SizedBox(height: 16),
+            _SectionLabel('Connection'),
+            _SettingTile(
+              icon: Icons.computer_rounded,
+              title: 'Backend address',
+              subtitle: Env.hasBackend
+                  ? Env.backendUrl
+                  : 'Not set. Enter the address of the PC running the backend',
+              onTap: () => _editBackend(context, settings.backendUrl),
             ),
 
             const SizedBox(height: 16),
@@ -170,6 +183,12 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
+  Future<void> _editBackend(BuildContext context, String current) =>
+      showDialog<void>(
+        context: context,
+        builder: (_) => BackendAddressDialog(current: current),
+      );
+
   Future<void> _editName(
       BuildContext context, WidgetRef ref, String current) async {
     final controller = TextEditingController(text: current);
@@ -225,6 +244,126 @@ class SettingsScreen extends ConsumerWidget {
         );
       }
     }
+  }
+}
+
+/// Saves the backend's address, then says whether the phone can reach it.
+class BackendAddressDialog extends ConsumerStatefulWidget {
+  const BackendAddressDialog({super.key, required this.current, this.client});
+
+  final String current;
+  final http.Client? client;
+
+  @override
+  ConsumerState<BackendAddressDialog> createState() =>
+      _BackendAddressDialogState();
+}
+
+class _BackendAddressDialogState extends ConsumerState<BackendAddressDialog> {
+  late final _text = TextEditingController(text: widget.current);
+  bool _checking = false;
+  bool _good = false;
+  String _message = '';
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final url = Env.normalizeBackendUrl(_text.text);
+    if (url == null) {
+      setState(() {
+        _good = false;
+        _message = 'That does not look like an address. Try 192.168.1.40';
+      });
+      return;
+    }
+    await ref.read(settingsProvider.notifier).setBackendUrl(url);
+    if (!mounted) return;
+    if (url.isEmpty) {
+      Navigator.pop(context);
+      return;
+    }
+    _text.text = url;
+    setState(() {
+      _checking = true;
+      _message = '';
+    });
+    var reached = false;
+    final client = widget.client ?? http.Client();
+    try {
+      final response = await client
+          .get(Uri.parse('$url/healthz'))
+          .timeout(const Duration(seconds: 6));
+      reached = response.statusCode == 200;
+    } catch (_) {
+      // Reported below; the reason rarely helps more than the checklist.
+    } finally {
+      if (widget.client == null) client.close();
+    }
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _good = reached;
+      _message = reached
+          ? 'Connected. Used from your next call.'
+          : 'Saved, but no answer. Check the backend is running, both devices '
+              'are on the same Wi-Fi, and Windows Firewall allows it.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.surface,
+      title: Text('Backend address', style: AppTextStyles.title),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            TextField(
+              controller: _text,
+              autofocus: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              keyboardType: TextInputType.url,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _checking ? null : _save(),
+              decoration: const InputDecoration(hintText: '192.168.1.40:8000'),
+            ),
+            const SizedBox(height: 12),
+            if (_checking)
+              const LinearProgressIndicator()
+            else
+              Text(
+                _message.isEmpty
+                    ? 'The PC running vyra-backend, on the same Wi-Fi.'
+                    : _message,
+                style: AppTextStyles.bodyMuted.copyWith(
+                  color: _message.isEmpty
+                      ? null
+                      : _good
+                          ? AppColors.success
+                          : AppColors.error,
+                ),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(_good ? 'Done' : 'Close'),
+        ),
+        TextButton(
+          onPressed: _checking ? null : _save,
+          child: const Text('Save and test'),
+        ),
+      ],
+    );
   }
 }
 

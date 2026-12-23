@@ -20,6 +20,7 @@ class AppConstants {
   static const String keyThemeMode = 'theme_mode';
   static const String keyAvatarStyle = 'avatar_style'; // 'anime' | 'orb'
   static const String keyCharacter = 'character_id';
+  static const String keyBackendUrl = 'backend_url';
   static const String keyShareGlimpses = 'share_glimpses';
   static const String keyVoiceName = 'voice_name'; // TTS voice identity
   static const String keyVoiceLocale = 'voice_locale';
