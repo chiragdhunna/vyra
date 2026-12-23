@@ -28,7 +28,7 @@ dependencies:
 
   # --- Realtime companion (vyra-backend link) ---
   web_socket_channel: ^3.0.2
-  record: ^5.2.1
+  record: ^6.0.0
 
   # --- Vision (on-device, privacy friendly) ---
   camera: ^0.11.0+2
