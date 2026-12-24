@@ -51,6 +51,9 @@ class SceneDirector {
   double time = 0;
   bool walking = false;
 
+  /// Doing what you asked, so conversation does not stop it.
+  bool requested = false;
+
   /// 1 while the conversation has their attention; the camera moves in on it.
   double attention = 0;
 
@@ -68,7 +71,16 @@ class SceneDirector {
   /// True while they are at the activity rather than on the way to it.
   bool get settled => !walking;
 
+  /// Something they were asked for. Unlike their own whims it carries on while
+  /// you talk to them. Null means stop and come back to you.
+  void perform(Activity? wanted) {
+    start(wanted ?? Activity.hangOut);
+    requested = wanted != null;
+    if (requested) _left = math.max(_left, 40);
+  }
+
   void start(Activity next) {
+    requested = false;
     activity = next;
     _left = next.minSeconds +
         _random.nextDouble() * (next.maxSeconds - next.minSeconds);
@@ -103,19 +115,23 @@ class SceneDirector {
     final engaged = _sinceTalk < 3.5;
     attention += ((engaged ? 1.0 : 0.0) - attention) * (1 - math.exp(-2.2 * dt));
 
-    if (!engaged) {
-      _left -= dt;
-      if (_left <= 0) start(_pick());
+    if (!engaged || requested) {
+      if (!walking || !requested) _left -= dt;
+      if (_left <= 0) start(engaged ? Activity.hangOut : _pick());
     }
 
     final target = Pose();
-    if (walking && !input.speaking) {
+    if (walking && (requested || !input.speaking)) {
       _walk(dt, target);
     } else {
       _breathe(target);
-      final pause = walking || (engaged && activity.stopsToTalk);
+      final pause =
+          walking || (engaged && activity.stopsToTalk && !requested);
       if (!pause) _act(target);
-      if (engaged) _converse(target, input, free: pause || activity.handsFree);
+      if (engaged) {
+        _converse(target, input,
+            free: pause || (activity.handsFree && !requested));
+      }
       if (input.gesture != null) _gesture(target, input.gesture!);
     }
     pose.follow(target, dt);
@@ -292,7 +308,9 @@ class SceneDirector {
       case Activity.dance:
         final beat = t * 5.6;
         final swing = math.sin(beat / 2);
-        final up = (t / 4).floor().isOdd;
+        // A new move every eight beats or so.
+        final move = (t / 4.5).floor() % 4;
+        final up = move.isOdd;
         p
           ..drop = 12 + math.sin(beat).abs() * -12
           ..sway = swing * 30
@@ -308,6 +326,29 @@ class SceneDirector {
               : Offset(104, -470 - swing * 44)
           ..spreadL = 1
           ..spreadR = 1;
+        if (move == 2) {
+          // Rolling the hands in front while stepping side to side.
+          p
+            ..sway = swing * 46
+            ..handL = Offset(-20 + math.cos(beat * 1.5) * 34,
+                -470 + math.sin(beat * 1.5) * 34)
+            ..handR = Offset(20 - math.cos(beat * 1.5) * 34,
+                -470 - math.sin(beat * 1.5) * 34)
+            ..spreadL = 0
+            ..spreadR = 0;
+        } else if (move == 3) {
+          // One arm up, one on the hip, swapping with the music.
+          final right = math.sin(beat / 4) > 0;
+          const hip = Offset(70, -372);
+          final high = Offset(120, -720 + math.sin(beat) * 24);
+          p
+            ..handR = right ? high : hip
+            ..handL = right
+                ? Offset(-hip.dx, hip.dy)
+                : Offset(-high.dx, high.dy)
+            ..spreadR = right ? 1 : 0
+            ..spreadL = right ? 0 : 1;
+        }
       case Activity.train:
         final phase = t % 6;
         final strike = phase < 3
@@ -434,7 +475,7 @@ class SceneDirector {
     } else if (walking) {
       target.lookX = pose.facing * 0.6;
     }
-    if (activity == Activity.dance && !engaged && settled) target.joy = 0.9;
+    if (activity == Activity.dance && settled && (!engaged || requested)) target.joy = 0.9;
     if (asleep) {
       target
         ..lids = 0

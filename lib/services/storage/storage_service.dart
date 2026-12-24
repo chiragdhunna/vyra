@@ -83,6 +83,12 @@ class StorageService {
   Future<void> setBackendUrl(String v) =>
       _settings.put(AppConstants.keyBackendUrl, v);
 
+  /// Whether they have been asked about sharing the camera yet.
+  bool get sightAsked =>
+      _settings.get(AppConstants.keySightAsked, defaultValue: false) as bool;
+  Future<void> setSightAsked() =>
+      _settings.put(AppConstants.keySightAsked, true);
+
   /// Off unless the user turns it on: sends small camera stills to their PC.
   bool get shareGlimpses =>
       _settings.get(AppConstants.keyShareGlimpses, defaultValue: false) as bool;

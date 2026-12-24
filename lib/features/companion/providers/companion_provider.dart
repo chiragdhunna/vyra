@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/config/env.dart';
 import '../../../core/providers/settings_provider.dart';
 import '../../../core/utils/app_logger.dart';
+import '../../../services/audio/call_audio.dart';
 import '../../../services/audio/mic_streamer.dart';
 import '../../../services/audio/server_voice_player.dart';
 import '../../../services/backend/realtime_client.dart';
@@ -45,6 +46,9 @@ class CompanionState {
   final bool micMuted;
   final bool captionIsUser;
 
+  /// The brain can look through the camera, and nobody has been asked yet.
+  final bool offersSight;
+
   const CompanionState({
     this.mode = CompanionMode.standalone,
     this.phase = CompanionPhase.connecting,
@@ -53,6 +57,7 @@ class CompanionState {
     this.caption = '',
     this.micMuted = false,
     this.captionIsUser = false,
+    this.offersSight = false,
   });
 
   bool get backendMode => mode != CompanionMode.standalone;
@@ -67,6 +72,7 @@ class CompanionState {
     String? caption,
     bool? micMuted,
     bool captionIsUser = false,
+    bool? offersSight,
   }) =>
       CompanionState(
         mode: mode ?? this.mode,
@@ -77,6 +83,7 @@ class CompanionState {
         micMuted: micMuted ?? this.micMuted,
         captionIsUser:
             caption == null ? this.captionIsUser : captionIsUser,
+        offersSight: offersSight ?? this.offersSight,
       );
 }
 
@@ -98,6 +105,11 @@ class CompanionController extends StateNotifier<CompanionState> {
   Timer? _audioWatchdog;
   bool _serverTts = false;
   String _pendingSayText = '';
+  int? _line; // which of their lines is playing, so late news is not misread
+
+  /// Things they were asked to do in the room, for the screen to act out.
+  /// Null means stop and come back.
+  void Function(Activity? activity)? onPerform;
   final math.Random _rng = math.Random();
 
   bool _running = false;
@@ -200,6 +212,7 @@ class CompanionController extends StateNotifier<CompanionState> {
     _avatar.idle();
     await Future.wait(
         [...released, _voice.stopListening(), _voice.stopSpeaking()]);
+    if (!_running) await CallAudio.end(); // unless they already called again
   }
 
   /// Lets go of everything before waiting for any of it, so calling again
@@ -231,6 +244,7 @@ class CompanionController extends StateNotifier<CompanionState> {
       interrupt();
       _stopMic();
       _voice.stopListening();
+      CallAudio.end();
       return;
     }
     _lastInteraction = DateTime.now();
@@ -274,6 +288,7 @@ class CompanionController extends StateNotifier<CompanionState> {
           :final serverTts,
           :final visionFrames,
           :final frameIntervalSeconds,
+          :final visionOnDemand,
         ):
         _serverTts = serverTts;
         state = state.copyWith(
@@ -295,14 +310,18 @@ class CompanionController extends StateNotifier<CompanionState> {
         if (serverStt) _voice.stopListening();
         _openEars();
         _frameTimer?.cancel();
-        if (visionFrames && _ref.read(settingsProvider).shareGlimpses) {
-          // Situational sight: ship one small glimpse frame periodically.
-          _frameTimer = Timer.periodic(
-            Duration(
-                milliseconds: (frameIntervalSeconds * 1000).round().clamp(
-                    5000, 120000)),
-            (_) => _captureGlimpse(),
-          );
+        if (visionFrames) {
+          if (!_ref.read(storageServiceProvider).sightAsked) {
+            state = state.copyWith(offersSight: true);
+          }
+          if (!visionOnDemand) {
+            _frameTimer = Timer.periodic(
+              Duration(
+                  milliseconds: (frameIntervalSeconds * 1000).round().clamp(
+                      5000, 120000)),
+              (_) => _captureGlimpse(),
+            );
+          }
           _captureGlimpse();
         }
       case StateChanged(:final phase):
@@ -326,7 +345,8 @@ class CompanionController extends StateNotifier<CompanionState> {
         _remember('user', text);
         _lastInteraction = DateTime.now();
         state = state.copyWith(caption: text, captionIsUser: true);
-      case AssistantSay(:final text, :final emotion, :final gesture):
+      case AssistantSay(:final id, :final text, :final emotion, :final gesture):
+        _line = id;
         _lastInteraction = DateTime.now();
         _spokeOnce = true;
         _remember('assistant', text);
@@ -374,6 +394,20 @@ class CompanionController extends StateNotifier<CompanionState> {
         } else {
           _playServerVoice(audio, text, words);
         }
+      case TtsHold():
+        if (_serverVoice?.isPlaying ?? false) {
+          _lips.hold();
+          _serverVoice!.hold();
+        } else {
+          _voice.stopSpeaking(); // the phone's own voice cannot pause
+        }
+      case TtsResume():
+        _lips.resume();
+        _serverVoice?.resume();
+      case SceneDo(:final activity):
+        onPerform?.call(Activity.values.asNameMap()[activity]);
+      case VisionLook():
+        _captureGlimpse();
       case TtsInterrupt():
         _dropPendingLine();
         _voice.stopSpeaking();
@@ -405,14 +439,18 @@ class CompanionController extends StateNotifier<CompanionState> {
     _serverVoice ??= ServerVoicePlayer(onPosition: (ms) => _lips.syncTo(ms));
     _speakPulse?.cancel();
     final player = _serverVoice!;
+    final line = _line;
+    final callMode = await CallAudio.begin();
+    if (!identical(player, _serverVoice) || line != _line) return;
     final ok = await player.play(mp3,
+        callMode: callMode,
         longest: Duration(
             milliseconds: words.isEmpty ? 90000 : words.last[0] + 6000),
         onComplete: () {
       if (!identical(player, _serverVoice)) return; // that call is over
       _speakPulse?.cancel();
       _lips.end();
-      _client?.sendTtsState(playing: false);
+      _client?.sendTtsState(playing: false, id: line);
       if (mounted) _avatar.idle();
     });
     if (!identical(player, _serverVoice)) return;
@@ -421,7 +459,7 @@ class CompanionController extends StateNotifier<CompanionState> {
       return;
     }
     if (!player.isPlaying) return; // cut off while it was loading
-    _client?.sendTtsState(playing: true);
+    _client?.sendTtsState(playing: true, id: line);
     _lips.beginTimed(text, words);
     _avatar.setActivity(AvatarActivity.speaking);
     // The orb face only knows loudness, so give it the same mouth.
@@ -430,14 +468,25 @@ class CompanionController extends StateNotifier<CompanionState> {
     });
   }
 
+  /// Their answer to being asked. Either way, they are not asked again.
+  Future<void> answerSight(bool allow) async {
+    state = state.copyWith(offersSight: false);
+    await _ref.read(storageServiceProvider).setSightAsked();
+    await _ref.read(settingsProvider.notifier).setShareGlimpses(allow);
+    if (allow && mounted) _captureGlimpse();
+  }
+
   void _captureGlimpse() {
     if (!_running ||
+        !_ref.read(settingsProvider).shareGlimpses ||
         !_foreground ||
         state.micMuted ||
         state.connection != RealtimeStatus.connected) {
       return;
     }
     _ref.read(visionControllerProvider.notifier).requestFrame((jpeg) {
+      // They may have hung up or changed their mind while it was made.
+      if (!_running || !_ref.read(settingsProvider).shareGlimpses) return;
       _client?.sendVisionFrame(jpeg);
     });
   }
@@ -455,6 +504,8 @@ class CompanionController extends StateNotifier<CompanionState> {
     }
     final mic = _mic ??= MicStreamer();
     if (mic.isRunning) return;
+    await CallAudio.begin();
+    if (!identical(mic, _mic) || state.micMuted || !_foreground) return;
     final ok = await mic.start(_onPcm);
     if (!ok && mounted && identical(mic, _mic)) {
       state = state.copyWith(

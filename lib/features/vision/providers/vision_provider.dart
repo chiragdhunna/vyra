@@ -182,6 +182,7 @@ class VisionController extends StateNotifier<VisionState> {
   /// JPEG and handed to [onJpeg] (used for the backend's vision glimpse).
   /// Zero steady-state cost — nothing is copied unless requested.
   void requestFrame(void Function(Uint8List jpeg) onJpeg) {
+    if (!state.active && !state.initializing) return; // the camera is off
     _frameRequest = onJpeg;
   }
 
@@ -190,10 +191,14 @@ class VisionController extends StateNotifier<VisionState> {
     _busy = true;
     try {
       final frameRequest = _frameRequest;
-      if (frameRequest != null) {
+      // The first analysed frame tells us which way is up.
+      if (frameRequest != null && state.imageSize != Size.zero) {
         _frameRequest = null;
-        final jpeg = encodeCameraFrame(image);
-        if (jpeg != null) frameRequest(jpeg);
+        // Not awaited: faces keep being tracked while the picture is made.
+        encodeCameraFrame(image, rotation: state.rotation.rawValue)
+            .then((jpeg) {
+          if (jpeg != null && mounted && _camera != null) frameRequest(jpeg);
+        });
       }
       final input =
           _service.inputImageFromCamera(image, _camera!, _camera!.description);
@@ -254,6 +259,7 @@ class VisionController extends StateNotifier<VisionState> {
     _session++; // invalidate any in-flight start()
     final cam = _camera;
     _camera = null;
+    _frameRequest = null;
     if (mounted) {
       state = state.copyWith(
         initializing: false, // or a cancelled start would block the next one

@@ -40,6 +40,7 @@ class LipSync {
   double _speed = 1; // timeline ms per real ms
   double _anchorAt = 0;
   DateTime? _anchorTime;
+  bool _held = false;
 
   bool get active => _anchorTime != null;
 
@@ -114,6 +115,7 @@ class LipSync {
     cues.add(_Cue(at, MouthShape.closed, lower.length));
     _cues = cues;
     _speed = (rate / 0.5).clamp(0.4, 2.2).toDouble();
+    _held = false;
     _anchorAt = 0;
     _anchorTime = _now();
   }
@@ -174,7 +176,17 @@ class LipSync {
     _anchorTime = now;
   }
 
+  /// Freezes the line with the mouth shut while the voice is paused.
+  void hold() => _held = _anchorTime != null;
+
+  void resume() {
+    if (!_held) return;
+    _held = false;
+    _anchorTime = _now();
+  }
+
   void end() {
+    _held = false;
     _anchorTime = null;
     _cues = const [];
   }
@@ -182,7 +194,7 @@ class LipSync {
   /// The mouth right now, blended between neighbouring sounds.
   MouthShape get shape {
     final started = _anchorTime;
-    if (started == null || _cues.isEmpty) return MouthShape.closed;
+    if (started == null || _held || _cues.isEmpty) return MouthShape.closed;
     final t = _anchorAt + _now().difference(started).inMicroseconds / 1000 * _speed;
     var lo = 0;
     var hi = _cues.length - 1;

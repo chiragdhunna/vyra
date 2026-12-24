@@ -42,6 +42,7 @@ sealed class RealtimeEvent {
           visionFrames: (map['vision_frames'] as bool?) ?? false,
           frameIntervalSeconds:
               (map['vision_frame_interval'] as num?)?.toDouble() ?? 20.0,
+          visionOnDemand: (map['vision_on_demand'] as bool?) ?? false,
         );
       case 'state':
         return StateChanged(phaseFromWire((map['value'] as String?) ?? ''));
@@ -70,6 +71,14 @@ sealed class RealtimeEvent {
         );
       case 'tts.interrupt':
         return TtsInterrupt((map['id'] as num?)?.toInt() ?? 0);
+      case 'tts.hold':
+        return const TtsHold();
+      case 'tts.resume':
+        return const TtsResume();
+      case 'scene.do':
+        return SceneDo((map['activity'] as String?) ?? '');
+      case 'vision.look':
+        return const VisionLook();
       case 'error':
         return ServerError((map['message'] as String?) ?? 'unknown error');
       case 'pong':
@@ -92,6 +101,9 @@ class SessionReady extends RealtimeEvent {
   final bool visionFrames;
   final double frameIntervalSeconds;
 
+  /// It asks for a picture when it wants one, so none need sending otherwise.
+  final bool visionOnDemand;
+
   const SessionReady({
     required this.provider,
     required this.model,
@@ -99,6 +111,7 @@ class SessionReady extends RealtimeEvent {
     this.serverTts = false,
     this.visionFrames = false,
     this.frameIntervalSeconds = 20.0,
+    this.visionOnDemand = false,
   });
 }
 
@@ -146,6 +159,27 @@ class TtsInterrupt extends RealtimeEvent {
   const TtsInterrupt(this.id);
 }
 
+/// Maybe you are talking: pause the voice until it is sure.
+class TtsHold extends RealtimeEvent {
+  const TtsHold();
+}
+
+/// It was nothing: carry on from the same syllable.
+class TtsResume extends RealtimeEvent {
+  const TtsResume();
+}
+
+/// Act this out in the room now, because you asked for it.
+class SceneDo extends RealtimeEvent {
+  final String activity;
+  const SceneDo(this.activity);
+}
+
+/// It would like to see you as you are right now.
+class VisionLook extends RealtimeEvent {
+  const VisionLook();
+}
+
 class ServerError extends RealtimeEvent {
   final String message;
   const ServerError(this.message);
@@ -171,6 +205,7 @@ abstract final class ClientEvents {
         'sample_rate': sampleRate,
         'greet': greet,
         'client_stt': clientStt,
+        'can_hold': true,
         if (character != null) 'character': character,
         if (history.isNotEmpty) 'history': history,
       });
@@ -195,8 +230,8 @@ abstract final class ClientEvents {
   static String userText(String text) =>
       jsonEncode({'type': 'user.text', 'text': text});
 
-  static String ttsState({required bool playing}) =>
-      jsonEncode({'type': 'tts.state', 'playing': playing});
+  static String ttsState({required bool playing, int? id}) => jsonEncode(
+      {'type': 'tts.state', 'playing': playing, if (id != null) 'id': id});
 
   static String micState({required bool muted}) =>
       jsonEncode({'type': 'mic.state', 'muted': muted});

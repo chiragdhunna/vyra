@@ -1,4 +1,3 @@
-import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -14,7 +13,6 @@ import '../../../live/engine/scene_director.dart';
 import '../../../live/models/character.dart';
 import '../../../live/widgets/call_overlay.dart';
 import '../../../live/widgets/live_scene.dart';
-import '../../../live/widgets/self_view_box.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
 import '../../../vision/providers/vision_provider.dart';
 import '../../../voice/providers/voice_provider.dart';
@@ -40,12 +38,15 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
   late final VisionController _vision;
   bool _cameraOn = true;
   bool _captionsOn = true;
+  final _scene = GlobalKey<LiveSceneState>();
 
   @override
   void initState() {
     super.initState();
     _companion = ref.read(companionControllerProvider.notifier);
     _vision = ref.read(visionControllerProvider.notifier);
+    _companion.onPerform = (activity) =>
+        _scene.currentState?.director.perform(activity);
     WidgetsBinding.instance.addObserver(this);
     ScreenService.keepOn(true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -59,6 +60,7 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     ScreenService.keepOn(false);
+    _companion.onPerform = null;
     // Hang up once the widget tree has settled; providers cannot change here.
     Future.microtask(() {
       _companion.stop();
@@ -111,6 +113,37 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
       await _companion.start();
     }
     _resume();
+  }
+
+  /// Asked once, in plain words, because these pictures leave the phone.
+  Future<void> _offerSight() async {
+    final name = Character.byId(ref.read(settingsProvider).characterId).name;
+    final allow = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: Text('Let $name see you?'),
+        content: const Text(
+          'While you are on a call, small pictures from your front camera go '
+          'to your PC, and from there to the online AI model that answers '
+          'you. That way it can tell what you are doing and how you look.\n\n'
+          'Vyra does not save them, but free AI services may keep what they '
+          'receive. You can change this in Settings or turn the camera off '
+          'during a call.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Allow'),
+          ),
+        ],
+      ),
+    );
+    await _companion.answerSight(allow ?? false);
   }
 
   void _openOptions() {
@@ -182,6 +215,10 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
   @override
   Widget build(BuildContext context) {
     AppColors.sync(context);
+    ref.listen(companionControllerProvider.select((s) => s.offersSight),
+        (_, offers) {
+      if (offers) _offerSight();
+    });
     final anime =
         ref.watch(settingsProvider.select((s) => s.animeAvatar));
     return anime ? _buildCall(context) : _buildClassic(context);
@@ -195,6 +232,11 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
     final voice = ref.watch(voiceControllerProvider);
     final character = Character.byId(
         ref.watch(settingsProvider.select((s) => s.characterId)));
+    final (seeing, cameraError) = ref.watch(
+        visionControllerProvider.select((v) => (v.cameraReady, v.error)));
+    final sharing = seeing &&
+        companion.backendMode &&
+        ref.watch(settingsProvider.select((s) => s.shareGlimpses));
     final hearing = voice.isListening && voice.partialText.isNotEmpty;
 
     return Scaffold(
@@ -204,22 +246,23 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
         fit: StackFit.expand,
         children: [
           LiveScene(
+            key: _scene,
             character: character,
             input: _sceneInput,
             onActivity: _companion.onActivity,
           ),
           CallOverlay(
             character: character,
-            status: _statusText(companion, voice, false),
+            status: _cameraOn && cameraError != null
+                ? cameraError
+                : _statusText(companion, voice, false),
+            sharing: sharing,
             online: companion.online,
             muted: companion.micMuted,
             cameraOn: _cameraOn,
             captionsOn: _captionsOn,
             caption: hearing ? voice.partialText : companion.caption,
             captionIsUser: hearing || companion.captionIsUser,
-            selfView: _cameraOn
-                ? _SelfView(controller: _vision, onRetry: _vision.start)
-                : null,
             onTapScene: _companion.interrupt,
             onMute: _companion.toggleMute,
             onCamera: _toggleCamera,
@@ -331,36 +374,6 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
       return seesYou ? 'With you 👀' : 'Listening…';
     }
     return "I'm here";
-  }
-}
-
-/// Your own picture. Always says what the camera is doing, so a blank box is
-/// never a mystery.
-class _SelfView extends ConsumerWidget {
-  const _SelfView({required this.controller, required this.onRetry});
-
-  final VisionController controller;
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final (ready, error, seesYou) = ref.watch(visionControllerProvider
-        .select((v) => (v.cameraReady, v.error, v.faceCount > 0)));
-    return SelfViewBox(
-      error: error,
-      seesYou: seesYou,
-      onRetry: onRetry,
-      preview: ready && controller.cameraController != null
-          ? FittedBox(
-              fit: BoxFit.cover,
-              child: SizedBox(
-                width: 96,
-                height: 96 * controller.cameraController!.value.aspectRatio,
-                child: CameraPreview(controller.cameraController!),
-              ),
-            )
-          : null,
-    );
   }
 }
 

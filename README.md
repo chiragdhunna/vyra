@@ -69,7 +69,7 @@ She waves when she greets you or when you come back to your desk, laughs at her 
 
 ## 🛋️ Companion mode (new home screen)
 
-Vyra now opens straight into a single full‑screen **companion view**: her animated face, a status chip, and a mute button. No tabs, no chat bubbles — the phone sits on your desk and she's simply *there*. The camera is on for awareness (presence + smile, processed on‑device) but **you never see yourself — only her**. The classic screens (chat, history, tools) live behind the widgets icon, top‑right.
+Vyra now opens straight into a single full‑screen **companion view**: her animated face, a status chip, and a mute button. No tabs, no chat bubbles — the phone sits on your desk and she's simply *there*. The camera is on for awareness (presence + smile, processed on‑device) but **you never see yourself — only her**. If you allow it when asked, small camera pictures also go to your backend and the online AI model behind it, so they can tell what you are doing; an eye next to the call timer shows when that is on. The classic screens (chat, history, tools) live behind the widgets icon, top‑right.
 
 It runs in one of three modes, picked automatically at startup:
 

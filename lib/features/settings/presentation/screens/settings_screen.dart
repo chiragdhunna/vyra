@@ -102,8 +102,8 @@ class SettingsScreen extends ConsumerWidget {
             _SwitchTile(
               icon: Icons.visibility_outlined,
               title: 'Let them see what you are doing',
-              subtitle: 'Sends a small camera still to your PC every so often. '
-                  'Needs a vision model there. Applies from your next call',
+              subtitle: 'During calls, sends small front camera pictures to '
+                  'your PC and on to the online AI model that answers you',
               value: settings.shareGlimpses,
               onChanged: notifier.setShareGlimpses,
             ),

@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vyra/core/config/env.dart';
 import 'package:vyra/features/companion/providers/companion_provider.dart';
+import 'package:vyra/features/live/engine/activity.dart';
 import 'package:vyra/features/voice/providers/voice_provider.dart';
 import 'package:vyra/services/backend/realtime_client.dart';
 import 'package:vyra/services/storage/storage_service.dart';
@@ -268,6 +269,40 @@ void main() {
     mic.allowed = false;
     await connect();
     await until(() => now().caption.contains('Allow the microphone'));
+  });
+
+  test('asked to dance, they dance; told to stop, they stop', () async {
+    await connect();
+    final asked = <Activity?>[];
+    call().onPerform = asked.add;
+    for (final name in ['dance', 'stop']) {
+      backend!.send({'type': 'scene.do', 'activity': name});
+    }
+    await until(() => asked.length == 2);
+    expect(asked, [Activity.dance, null]);
+  });
+
+  test('no picture leaves the phone before you agree', () async {
+    await connect();
+    backend!.send({
+      'type': 'session.ready', 'provider': 'p', 'model': 'm', 'stt': 'server',
+      'vision_frames': true, 'vision_on_demand': true,
+    });
+    await until(() => now().offersSight);
+    backend!.send({'type': 'vision.look'});
+    await pause(100);
+    expect(backend!.of('vision.frame'), isEmpty);
+    await call().answerSight(false);
+    expect(now().offersSight, isFalse);
+    expect(StorageService.instance.sightAsked, isTrue);
+    expect(StorageService.instance.shareGlimpses, isFalse);
+  });
+
+  test('without a pausable voice, a hold simply stops it', () async {
+    await connect();
+    voice.state = voice.state.copyWith(isSpeaking: true);
+    backend!.send({'type': 'tts.hold', 'id': 1});
+    await until(() => !voice.state.isSpeaking);
   });
 
   test('hanging up while dialling never connects', () async {

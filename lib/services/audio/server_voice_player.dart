@@ -14,26 +14,44 @@ class ServerVoicePlayer {
   ServerVoicePlayer({this.onPosition}) {
     // Speak without claiming the phone's audio: claiming it is what makes
     // recorders pause, and the mic has to stay open.
-    unawaited(_player
-        .setAudioContext(AudioContext(
-          android: const AudioContextAndroid(
-            contentType: AndroidContentType.speech,
-            audioFocus: AndroidAudioFocus.none,
-          ),
-          iOS: AudioContextIOS(
-            category: AVAudioSessionCategory.playAndRecord,
-            options: const {
-              AVAudioSessionOptions.defaultToSpeaker,
-              AVAudioSessionOptions.mixWithOthers,
-            },
-          ),
-        ))
-        .catchError((Object e) =>
-            AppLogger.w('Audio context not set: $e', tag: 'Voice')));
+    unawaited(_route(false));
     _player.onPlayerComplete.listen((_) => _finish());
     _player.onPositionChanged.listen((at) {
       if (_playing) onPosition?.call(at.inMilliseconds);
     });
+  }
+
+  bool? _callMode;
+
+  /// In call mode the voice is played as a phone call, which is the sound the
+  /// phone knows how to remove from its own microphone.
+  Future<void> _route(bool callMode) async {
+    if (_callMode == callMode) return;
+    _callMode = callMode;
+    try {
+      await _player.setAudioContext(AudioContext(
+        android: AudioContextAndroid(
+          contentType: AndroidContentType.speech,
+          audioFocus: AndroidAudioFocus.none,
+          isSpeakerphoneOn: callMode,
+          audioMode: callMode
+              ? AndroidAudioMode.inCommunication
+              : AndroidAudioMode.normal,
+          usageType: callMode
+              ? AndroidUsageType.voiceCommunication
+              : AndroidUsageType.media,
+        ),
+        iOS: AudioContextIOS(
+          category: AVAudioSessionCategory.playAndRecord,
+          options: const {
+            AVAudioSessionOptions.defaultToSpeaker,
+            AVAudioSessionOptions.mixWithOthers,
+          },
+        ),
+      ));
+    } catch (e) {
+      AppLogger.w('Audio context not set: $e', tag: 'Voice');
+    }
   }
 
   /// Where playback really is, so the lips can stay with it.
@@ -42,6 +60,8 @@ class ServerVoicePlayer {
   final AudioPlayer _player = AudioPlayer();
   void Function()? _onComplete;
   bool _playing = false;
+  bool _held = false;
+  Duration _longest = const Duration(minutes: 2);
   int _generation = 0;
   Timer? _overdue;
 
@@ -51,11 +71,15 @@ class ServerVoicePlayer {
     Uint8List mp3, {
     void Function()? onComplete,
     Duration longest = const Duration(minutes: 2),
+    bool callMode = false,
   }) async {
     final generation = ++_generation;
+    _held = false;
     try {
       await _player.stop();
+      await _route(callMode); // headphones may have come or gone
       if (generation != _generation) return true;
+      _longest = longest;
       _onComplete = onComplete;
       _playing = true;
       await _player.play(BytesSource(mp3, mimeType: 'audio/mpeg'));
@@ -77,8 +101,30 @@ class ServerVoicePlayer {
     }
   }
 
+  /// Pauses mid-word; [resume] carries on from there, [stop] gives up.
+  Future<void> hold() async {
+    if (!_playing || _held) return;
+    _held = true;
+    _overdue?.cancel();
+    try {
+      await _player.pause();
+    } catch (_) {}
+  }
+
+  Future<void> resume() async {
+    if (!_playing || !_held) return;
+    _held = false;
+    _overdue = Timer(_longest, stop);
+    try {
+      await _player.resume();
+    } catch (_) {
+      await stop();
+    }
+  }
+
   Future<void> stop() async {
     _generation++;
+    _held = false;
     try {
       await _player.stop();
     } catch (_) {}

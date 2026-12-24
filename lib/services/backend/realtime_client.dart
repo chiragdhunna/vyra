@@ -172,8 +172,8 @@ class RealtimeClient {
   void sendVisionFrame(Uint8List jpeg) =>
       _send(ClientEvents.visionFrame(jpeg));
 
-  void sendTtsState({required bool playing}) =>
-      _send(ClientEvents.ttsState(playing: playing));
+  void sendTtsState({required bool playing, int? id}) =>
+      _send(ClientEvents.ttsState(playing: playing, id: id));
 
   void sendMicState({required bool muted}) =>
       _send(ClientEvents.micState(muted: muted));

@@ -22,6 +22,7 @@ class AppConstants {
   static const String keyCharacter = 'character_id';
   static const String keyBackendUrl = 'backend_url';
   static const String keyShareGlimpses = 'share_glimpses';
+  static const String keySightAsked = 'sight_asked';
   static const String keyVoiceName = 'voice_name'; // TTS voice identity
   static const String keyVoiceLocale = 'voice_locale';
   static const String keyVoicePitch = 'voice_pitch';
