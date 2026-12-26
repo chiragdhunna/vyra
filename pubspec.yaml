@@ -78,6 +78,12 @@ flutter:
   # Assets bundled with Vyra.
   assets:
     - assets/
+    # Lifelike people (computer made, see tools/people/README.md)
+    - assets/people/vyra/
+    - assets/people/kaito/
+    - assets/people/mirei/
+    - assets/people/sora/
+    - assets/people/taren/
     - .env
 
   # Fonts are loaded at runtime via the google_fonts package (Poppins / Inter),

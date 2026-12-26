@@ -40,6 +40,17 @@ class BackendAiService implements AiEngine {
   @override
   String get label => 'Backend';
 
+  /// Tells the PC a call is likely, so what is slow to load is ready by then.
+  /// It hardly matters if nobody hears it.
+  Future<void> wake() async {
+    if (_baseUrl.isEmpty) return;
+    try {
+      await _client
+          .post(Uri.parse('$_baseUrl/wake'), headers: _headers)
+          .timeout(const Duration(seconds: 6));
+    } catch (_) {}
+  }
+
   Map<String, String> get _headers => {
         'content-type': 'application/json',
         if (_apiKey.isNotEmpty) 'X-Vyra-Key': _apiKey,

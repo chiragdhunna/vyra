@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -21,6 +22,11 @@ import '../../live/engine/activity.dart';
 import '../../live/models/character.dart';
 import '../../vision/providers/vision_provider.dart';
 import '../../voice/providers/voice_provider.dart';
+
+/// Makes the player for their neural voice; tests put a silent one here.
+final voicePlayerProvider =
+    Provider<ServerVoicePlayer Function(void Function(int ms) onPosition)>(
+        (ref) => (onPosition) => ServerVoicePlayer(onPosition: onPosition));
 
 /// How the companion is powered.
 enum CompanionMode {
@@ -49,6 +55,9 @@ class CompanionState {
   /// The brain can look through the camera, and nobody has been asked yet.
   final bool offersSight;
 
+  /// Pictures stay on the user's own PC.
+  final bool sightIsLocal;
+
   const CompanionState({
     this.mode = CompanionMode.standalone,
     this.phase = CompanionPhase.connecting,
@@ -58,6 +67,7 @@ class CompanionState {
     this.micMuted = false,
     this.captionIsUser = false,
     this.offersSight = false,
+    this.sightIsLocal = false,
   });
 
   bool get backendMode => mode != CompanionMode.standalone;
@@ -73,6 +83,7 @@ class CompanionState {
     bool? micMuted,
     bool captionIsUser = false,
     bool? offersSight,
+    bool? sightIsLocal,
   }) =>
       CompanionState(
         mode: mode ?? this.mode,
@@ -84,6 +95,7 @@ class CompanionState {
         captionIsUser:
             caption == null ? this.captionIsUser : captionIsUser,
         offersSight: offersSight ?? this.offersSight,
+        sightIsLocal: sightIsLocal ?? this.sightIsLocal,
       );
 }
 
@@ -105,6 +117,13 @@ class CompanionController extends StateNotifier<CompanionState> {
   Timer? _audioWatchdog;
   bool _serverTts = false;
   String _pendingSayText = '';
+
+  // A line arrives sentence by sentence and is played the same way.
+  final Queue<AssistantAudio> _sentences = Queue();
+  bool _lineEnded = true; // no more sentences are coming
+  bool _lineHeld = false; // paused because someone may be talking
+  bool _sounding = false; // a sentence is loading or playing
+  bool _reportedPlaying = false;
   int? _line; // which of their lines is playing, so late news is not misread
 
   /// Things they were asked to do in the room, for the screen to act out.
@@ -289,6 +308,7 @@ class CompanionController extends StateNotifier<CompanionState> {
           :final visionFrames,
           :final frameIntervalSeconds,
           :final visionOnDemand,
+          :final visionLocal,
         ):
         _serverTts = serverTts;
         state = state.copyWith(
@@ -297,6 +317,7 @@ class CompanionController extends StateNotifier<CompanionState> {
               : CompanionMode.backendHybrid,
           brainLabel: '$provider · $model',
           phase: CompanionPhase.listening,
+          sightIsLocal: visionLocal,
         );
         if (_activity != null) _client?.sendScene(_activity!.label);
         if (state.micMuted || !_foreground) {
@@ -318,8 +339,8 @@ class CompanionController extends StateNotifier<CompanionState> {
             _frameTimer = Timer.periodic(
               Duration(
                   milliseconds: (frameIntervalSeconds * 1000).round().clamp(
-                      5000, 120000)),
-              (_) => _captureGlimpse(),
+                      2000, 120000)),
+              (_) => _captureGlimpse(ifChanged: visionLocal),
             );
           }
           _captureGlimpse();
@@ -346,7 +367,9 @@ class CompanionController extends StateNotifier<CompanionState> {
         _lastInteraction = DateTime.now();
         state = state.copyWith(caption: text, captionIsUser: true);
       case AssistantSay(:final id, :final text, :final emotion, :final gesture):
+        _dropPendingLine();
         _line = id;
+        _lineEnded = false;
         _lastInteraction = DateTime.now();
         _spokeOnce = true;
         _remember('assistant', text);
@@ -372,44 +395,56 @@ class CompanionController extends StateNotifier<CompanionState> {
           // Her neural voice is on its way over the socket; hold for it,
           // but never go mute if it doesn't arrive.
           _pendingSayText = text;
-          _audioWatchdog?.cancel();
-          _audioWatchdog = Timer(const Duration(seconds: 5), () {
+          _audioWatchdog = Timer(const Duration(seconds: 14), () {
             if (_pendingSayText.isNotEmpty) {
               final fallback = _pendingSayText;
-              _pendingSayText = '';
+              _dropPendingLine();
               _voice.speak(fallback);
             }
           });
         } else {
           _voice.speak(text); // isSpeaking transitions report tts.state
         }
-      case AssistantAudio(:final audio, :final words):
+      case AssistantMore(:final id, :final text, :final emotion):
+        if (id != _line || _turns.isEmpty) break;
+        if (_turns.last['role'] == 'assistant') _turns.last['content'] = text;
+        state = state.copyWith(caption: text);
+        if (_pendingSayText.isNotEmpty) _pendingSayText = text;
+        _avatar.react(AvatarEmotion.fromTag(emotion),
+            activity: _sounding ? AvatarActivity.speaking : null);
+      case AssistantAudio(:final id, :final whole):
+        // Interrupted, or already spoken by the phone's own voice.
+        if (id != _line || _lineEnded) break;
         _audioWatchdog?.cancel();
-        final text = _pendingSayText;
-        _pendingSayText = '';
-        if (text.isEmpty) break; // interrupted, or already spoken by device
-        if (audio == null) {
-          // Server synthesis failed for this line — device TTS fallback.
-          _voice.speak(text);
-        } else {
-          _playServerVoice(audio, text, words);
-        }
+        _sentences.add(event);
+        if (whole) _lineEnded = true;
+        _playNextSentence();
+      case AssistantEnd(:final id):
+        if (id != _line || _lineEnded) break;
+        _lineEnded = true;
+        if (!_sounding && _sentences.isEmpty) _finishLine();
       case TtsHold():
+        _lineHeld = true;
         if (_serverVoice?.isPlaying ?? false) {
           _lips.hold();
           _serverVoice!.hold();
-        } else {
+        } else if (!_sounding) {
           _voice.stopSpeaking(); // the phone's own voice cannot pause
         }
       case TtsResume():
+        _lineHeld = false;
         _lips.resume();
         _serverVoice?.resume();
+        _playNextSentence(); // if it was paused between two of them
       case SceneDo(:final activity):
         onPerform?.call(Activity.values.asNameMap()[activity]);
       case VisionLook():
         _captureGlimpse();
       case TtsInterrupt():
         _dropPendingLine();
+        _speakPulse?.cancel();
+        _lips.end();
+        _avatar.idle();
         _voice.stopSpeaking();
         _serverVoice?.stop();
       case ServerError(:final message):
@@ -427,6 +462,38 @@ class CompanionController extends StateNotifier<CompanionState> {
   void _dropPendingLine() {
     _audioWatchdog?.cancel();
     _pendingSayText = '';
+    _sentences.clear();
+    _lineEnded = true;
+    _lineHeld = false;
+    _sounding = false;
+    _reportedPlaying = false;
+  }
+
+  /// The whole line has been heard: the floor is yours.
+  void _finishLine() {
+    final line = _line;
+    _dropPendingLine();
+    _speakPulse?.cancel();
+    _lips.end();
+    _client?.sendTtsState(playing: false, id: line);
+    if (mounted) _avatar.idle();
+  }
+
+  void _playNextSentence() {
+    if (_sounding || _lineHeld || _sentences.isEmpty) return;
+    final next = _sentences.removeFirst();
+    final text = next.text.isEmpty ? _pendingSayText : next.text;
+    _pendingSayText = '';
+    final audio = next.audio;
+    if (audio == null) {
+      // No neural voice for the rest of this line, so the phone says it.
+      _dropPendingLine();
+      _speakPulse?.cancel();
+      _voice.speak(text);
+      return;
+    }
+    _sounding = true;
+    _playServerVoice(audio, text, next.words);
   }
 
   Future<void> _playServerVoice(
@@ -436,31 +503,46 @@ class CompanionController extends StateNotifier<CompanionState> {
       await _voice.stopListening();
     }
     if (!_running) return;
-    _serverVoice ??= ServerVoicePlayer(onPosition: (ms) => _lips.syncTo(ms));
+    _serverVoice ??=
+        _ref.read(voicePlayerProvider)((ms) => _lips.syncTo(ms));
     _speakPulse?.cancel();
     final player = _serverVoice!;
     final line = _line;
     final callMode = await CallAudio.begin();
     if (!identical(player, _serverVoice) || line != _line) return;
+    if (!_sounding) return;
     final ok = await player.play(mp3,
         callMode: callMode,
         longest: Duration(
             milliseconds: words.isEmpty ? 90000 : words.last[0] + 6000),
         onComplete: () {
       if (!identical(player, _serverVoice)) return; // that call is over
-      _speakPulse?.cancel();
-      _lips.end();
-      _client?.sendTtsState(playing: false, id: line);
-      if (mounted) _avatar.idle();
+      if (line != _line || !_sounding) return; // cut off
+      _sounding = false;
+      if (_sentences.isEmpty && _lineEnded) {
+        _finishLine();
+      } else {
+        _lips.end(); // a breath between two sentences
+        _playNextSentence();
+      }
     });
     if (!identical(player, _serverVoice)) return;
     if (!ok) {
-      await _voice.speak(text); // the phone's own voice, rather than silence
+      if (line != _line || !_sounding) return;
+      final rest = [text, ..._sentences.map((s) => s.text)].join(' ');
+      _dropPendingLine();
+      await _voice.speak(rest); // the phone's own voice, rather than silence
       return;
     }
-    if (!player.isPlaying) return; // cut off while it was loading
-    _client?.sendTtsState(playing: true, id: line);
+    if (!player.isPlaying || !_sounding || line != _line) return; // cut off
+    if (_lineHeld) player.hold(); // they spoke up while it was loading
+    if (!_reportedPlaying) {
+      _reportedPlaying = true;
+      _client?.sendTtsState(playing: true, id: line);
+    }
     _lips.beginTimed(text, words);
+    if (_lineHeld) _lips.hold();
+    _speakPulse?.cancel();
     _avatar.setActivity(AvatarActivity.speaking);
     // The orb face only knows loudness, so give it the same mouth.
     _speakPulse = Timer.periodic(const Duration(milliseconds: 90), (_) {
@@ -476,7 +558,7 @@ class CompanionController extends StateNotifier<CompanionState> {
     if (allow && mounted) _captureGlimpse();
   }
 
-  void _captureGlimpse() {
+  void _captureGlimpse({bool ifChanged = false}) {
     if (!_running ||
         !_ref.read(settingsProvider).shareGlimpses ||
         !_foreground ||
@@ -488,7 +570,7 @@ class CompanionController extends StateNotifier<CompanionState> {
       // They may have hung up or changed their mind while it was made.
       if (!_running || !_ref.read(settingsProvider).shareGlimpses) return;
       _client?.sendVisionFrame(jpeg);
-    });
+    }, ifChanged: ifChanged);
   }
 
   // ------------------------------------------------------------------ //
@@ -735,9 +817,8 @@ class CompanionController extends StateNotifier<CompanionState> {
 
   /// Tap to cut in while they are speaking.
   void interrupt() {
-    if (_pendingSayText.isNotEmpty) {
-      _dropPendingLine();
-      _client?.sendTtsState(playing: false);
+    if (_pendingSayText.isNotEmpty || _sounding || _sentences.isNotEmpty) {
+      _finishLine();
     }
     if (_serverVoice?.isPlaying ?? false) _serverVoice!.stop();
     if (_ref.read(voiceControllerProvider).isSpeaking) _voice.stopSpeaking();

@@ -18,7 +18,7 @@ class AppConstants {
   static const String keyTtsEnabled = 'tts_enabled';
   static const String keySpeechRate = 'speech_rate';
   static const String keyThemeMode = 'theme_mode';
-  static const String keyAvatarStyle = 'avatar_style'; // 'anime' | 'orb'
+  static const String keyAvatarStyle = 'avatar_style'; // 'person' | 'drawn' | 'orb'
   static const String keyCharacter = 'character_id';
   static const String keyBackendUrl = 'backend_url';
   static const String keyShareGlimpses = 'share_glimpses';

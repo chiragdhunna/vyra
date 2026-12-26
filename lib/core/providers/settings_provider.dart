@@ -36,7 +36,9 @@ class AppSettings {
     this.backendUrl = '',
   });
 
-  bool get animeAvatar => avatarStyle == 'anime';
+  /// A character on a video call, lifelike or drawn, rather than the orb.
+  bool get callAvatar => avatarStyle != 'orb';
+  bool get drawnAvatar => avatarStyle == 'drawn';
 
   AppSettings copyWith({
     ThemeMode? themeMode,

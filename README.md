@@ -29,6 +29,10 @@ They live in their own room and cook, study, read, dance, nap or water plants at
 - `lib/features/live/engine/` decides what they do and how they move
 - `lib/features/live/painters/` draws them and their rooms in code, with no image files
 - `lib/services/voice/lip_sync.dart` turns spoken words into mouth shapes
+- **Lifelike by default.** You see a person at their desk, as on any video call. They hold your gaze while you talk, nod when you finish a thought, look away to think, breathe, blink, and mean it when they smile. Ask one to dance and they dance in their seat. They are all computer made; [how](tools/people/README.md). `lib/features/live/person/` bends one photograph and morphs between others, with no AI work on the phone
+- **Settings → Who you see** brings back the drawn characters, who walk about their whole room, or the original orb
+- They answer sentence by sentence as the reply is written. "Mm-hm" does not stop them; anything more does, and they know what you did not get to hear
+- If your PC has a graphics card and the small model described in [vyra-backend](https://github.com/chiragdhunna/vyra-backend), it follows what you are doing throughout the call, and camera pictures never leave your home
 - `lib/features/live/models/character.dart` holds looks and habits; ids match `app/characters.py` in vyra-backend
 
 ## 📸 Meet Vyra
@@ -69,7 +73,7 @@ She waves when she greets you or when you come back to your desk, laughs at her 
 
 ## 🛋️ Companion mode (new home screen)
 
-Vyra now opens straight into a single full‑screen **companion view**: her animated face, a status chip, and a mute button. No tabs, no chat bubbles — the phone sits on your desk and she's simply *there*. The camera is on for awareness (presence + smile, processed on‑device) but **you never see yourself — only her**. If you allow it when asked, small camera pictures also go to your backend and the online AI model behind it, so they can tell what you are doing; an eye next to the call timer shows when that is on. The classic screens (chat, history, tools) live behind the widgets icon, top‑right.
+Vyra now opens straight into a single full‑screen **companion view**: her animated face, a status chip, and a mute button. No tabs, no chat bubbles — the phone sits on your desk and she's simply *there*. The camera is on for awareness (presence + smile, processed on‑device) but **you never see yourself — only her**. If you allow it when asked, small camera pictures also go to your PC, so they can tell what you are doing. A PC with its own vision model looks at them itself and throws them away; otherwise they go on to the online AI model; an eye next to the call timer shows when that is on. The classic screens (chat, history, tools) live behind the widgets icon, top‑right.
 
 It runs in one of three modes, picked automatically at startup:
 

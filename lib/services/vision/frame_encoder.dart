@@ -46,6 +46,34 @@ Future<Uint8List?> encodeCameraFrame(CameraImage image,
   );
 }
 
+/// A tiny fingerprint of a frame: brightness at a few hundred points. Cheap
+/// enough to take every time, and enough to tell whether anything moved.
+Uint8List frameSignature(CameraImage image) {
+  const across = 20, down = 15;
+  final plane = image.planes.first;
+  final step = image.format.group == ImageFormatGroup.bgra8888 ? 4 : 1;
+  final out = Uint8List(across * down);
+  for (var j = 0; j < down; j++) {
+    final row = (image.height * (j + 0.5) / down).floor() * plane.bytesPerRow;
+    for (var i = 0; i < across; i++) {
+      final at = row + (image.width * (i + 0.5) / across).floor() * step;
+      if (at < plane.bytes.length) out[j * across + i] = plane.bytes[at];
+    }
+  }
+  return out;
+}
+
+/// Whether two fingerprints show a different scene. Brightness drifts and
+/// sensors are noisy, so it takes a few points that changed a lot.
+bool sceneChanged(Uint8List? before, Uint8List after) {
+  if (before == null || before.length != after.length) return true;
+  var moved = 0;
+  for (var i = 0; i < after.length; i++) {
+    if ((after[i] - before[i]).abs() > 22) moved++;
+  }
+  return moved > after.length * 0.05;
+}
+
 /// The longest side sent. Enough to read a face and see what is in a hand.
 const _longest = 512;
 

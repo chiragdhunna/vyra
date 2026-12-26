@@ -181,9 +181,33 @@ class VisionController extends StateNotifier<VisionState> {
   /// One-shot frame grab: the NEXT camera frame is downscaled to a small
   /// JPEG and handed to [onJpeg] (used for the backend's vision glimpse).
   /// Zero steady-state cost — nothing is copied unless requested.
-  void requestFrame(void Function(Uint8List jpeg) onJpeg) {
+  ///
+  /// With [ifChanged] nothing is sent while the scene stays the same, so
+  /// whoever is looking gets to rest. A still scene is resent now and then.
+  void requestFrame(void Function(Uint8List jpeg) onJpeg,
+      {bool ifChanged = false}) {
     if (!state.active && !state.initializing) return; // the camera is off
+    if (ifChanged && _frameRequest != null) return; // a sure one is waiting
+    _onlyIfChanged = ifChanged;
     _frameRequest = onJpeg;
+  }
+
+  bool _onlyIfChanged = false;
+  Uint8List? _lastSent;
+  DateTime _lastSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+  static const _resend = Duration(seconds: 15);
+
+  bool _worthSending(CameraImage image) {
+    final signature = frameSignature(image);
+    final now = DateTime.now();
+    if (_onlyIfChanged &&
+        now.difference(_lastSentAt) < _resend &&
+        !sceneChanged(_lastSent, signature)) {
+      return false;
+    }
+    _lastSent = signature;
+    _lastSentAt = now;
+    return true;
   }
 
   Future<void> _process(CameraImage image) async {
@@ -194,11 +218,13 @@ class VisionController extends StateNotifier<VisionState> {
       // The first analysed frame tells us which way is up.
       if (frameRequest != null && state.imageSize != Size.zero) {
         _frameRequest = null;
-        // Not awaited: faces keep being tracked while the picture is made.
-        encodeCameraFrame(image, rotation: state.rotation.rawValue)
-            .then((jpeg) {
-          if (jpeg != null && mounted && _camera != null) frameRequest(jpeg);
-        });
+        if (_worthSending(image)) {
+          // Not awaited: faces keep being tracked while the picture is made.
+          encodeCameraFrame(image, rotation: state.rotation.rawValue)
+              .then((jpeg) {
+            if (jpeg != null && mounted && _camera != null) frameRequest(jpeg);
+          });
+        }
       }
       final input =
           _service.inputImageFromCamera(image, _camera!, _camera!.description);

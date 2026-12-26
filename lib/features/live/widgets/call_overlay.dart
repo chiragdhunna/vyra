@@ -27,6 +27,7 @@ class CallOverlay extends StatefulWidget {
     required this.onMore,
     required this.onEnd,
     this.sharing = false,
+    this.quiet = false,
   });
 
   final Character character;
@@ -36,6 +37,10 @@ class CallOverlay extends StatefulWidget {
 
   /// They can see you: pictures may leave the phone during this call.
   final bool sharing;
+
+  /// Like a real call: once the controls are gone, nothing else is left on
+  /// the picture except the sign that they can see you.
+  final bool quiet;
   final VoidCallback onTapScene, onMute, onCamera, onCaptions, onMore, onEnd;
   final ValueChanged<String> onSend;
 
@@ -110,6 +115,7 @@ class _CallOverlayState extends State<CallOverlay> {
   @override
   Widget build(BuildContext context) {
     final showBar = _controls || widget.muted || !widget.online;
+    final bare = widget.quiet && !showBar && !_typing;
     return Stack(
       children: [
         Positioned.fill(
@@ -119,14 +125,24 @@ class _CallOverlayState extends State<CallOverlay> {
           ),
         ),
         // Scrims keep words readable over any room.
-        _scrim(Alignment.topCenter, 150),
-        _scrim(Alignment.bottomCenter, 280),
+        _fading(bare, _scrim(Alignment.topCenter, 150)),
+        _fading(
+          bare && !(widget.captionsOn && widget.caption.isNotEmpty),
+          _scrim(Alignment.bottomCenter, 280),
+        ),
         SafeArea(
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 8, 0),
-            child: _header(),
+            child: _fading(bare, _header()),
           ),
         ),
+        if (bare && widget.sharing)
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 0, 0),
+              child: _eye(),
+            ),
+          ),
         Align(
           alignment: Alignment.bottomCenter,
           child: SafeArea(
@@ -179,6 +195,23 @@ class _CallOverlayState extends State<CallOverlay> {
     ),
   );
 
+  Widget _fading(bool gone, Widget child) => IgnorePointer(
+    ignoring: gone,
+    child: AnimatedOpacity(
+      opacity: gone ? 0 : 1,
+      duration: const Duration(milliseconds: 260),
+      child: child,
+    ),
+  );
+
+  Widget _eye() => Icon(
+    Icons.visibility_rounded,
+    size: 16,
+    color: Colors.white.withValues(alpha: 0.86),
+    shadows: const [Shadow(color: Color(0xCC160F1F), blurRadius: 6)],
+    semanticLabel: '${widget.character.name} can see you',
+  );
+
   Widget _header() => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
@@ -205,16 +238,13 @@ class _CallOverlayState extends State<CallOverlay> {
                 if (widget.sharing)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
-                    child: Icon(
-                      Icons.visibility_rounded,
-                      size: 16,
-                      color: Colors.white.withValues(alpha: 0.86),
-                      semanticLabel: '${widget.character.name} can see you',
-                    ),
+                    child: _eye(),
                   ),
                 Flexible(
                   child: Text(
-                    '${widget.status}   $_elapsed',
+                    widget.status.isEmpty
+                        ? _elapsed
+                        : '${widget.status}   $_elapsed',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: AppTextStyles.label.copyWith(

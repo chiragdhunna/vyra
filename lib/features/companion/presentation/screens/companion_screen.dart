@@ -11,6 +11,7 @@ import '../../../avatar/providers/avatar_provider.dart';
 import '../../../home/presentation/screens/home_screen.dart';
 import '../../../live/engine/scene_director.dart';
 import '../../../live/models/character.dart';
+import '../../../live/person/person_scene.dart';
 import '../../../live/widgets/call_overlay.dart';
 import '../../../live/widgets/live_scene.dart';
 import '../../../settings/presentation/screens/settings_screen.dart';
@@ -37,8 +38,8 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
   late final CompanionController _companion;
   late final VisionController _vision;
   bool _cameraOn = true;
-  bool _captionsOn = true;
-  final _scene = GlobalKey<LiveSceneState>();
+  bool? _captions; // null until they choose; a lifelike call starts without
+  final _scene = GlobalKey();
 
   @override
   void initState() {
@@ -46,7 +47,7 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
     _companion = ref.read(companionControllerProvider.notifier);
     _vision = ref.read(visionControllerProvider.notifier);
     _companion.onPerform = (activity) =>
-        _scene.currentState?.director.perform(activity);
+        (_scene.currentState as Performer?)?.perform(activity);
     WidgetsBinding.instance.addObserver(this);
     ScreenService.keepOn(true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -123,13 +124,23 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
       barrierDismissible: false,
       builder: (context) => AlertDialog(
         title: Text('Let $name see you?'),
-        content: const Text(
-          'While you are on a call, small pictures from your front camera go '
-          'to your PC, and from there to the online AI model that answers '
-          'you. That way it can tell what you are doing and how you look.\n\n'
-          'Vyra does not save them, but free AI services may keep what they '
-          'receive. You can change this in Settings or turn the camera off '
-          'during a call.',
+        content: Text(
+          ref.read(companionControllerProvider).sightIsLocal
+              ? 'During a call, a small picture from your front camera goes '
+                  'to your own PC every few seconds. A model on that PC works '
+                  'out what you are doing and how you look, and the picture '
+                  'is thrown away.\n\n'
+                  'Pictures never go online. A short description, such as '
+                  '"eating, looks tired", does go to the AI model that '
+                  'answers you. You can change this in Settings or turn the '
+                  'camera off during a call.'
+              : 'While you are on a call, small pictures from your front '
+                  'camera go to your PC, and from there to the online AI '
+                  'model that answers you. That way it can tell what you are '
+                  'doing and how you look.\n\n'
+                  'Vyra does not save them, but free AI services may keep '
+                  'what they receive. You can change this in Settings or turn '
+                  'the camera off during a call.',
         ),
         actions: [
           TextButton(
@@ -219,9 +230,8 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
         (_, offers) {
       if (offers) _offerSight();
     });
-    final anime =
-        ref.watch(settingsProvider.select((s) => s.animeAvatar));
-    return anime ? _buildCall(context) : _buildClassic(context);
+    final call = ref.watch(settingsProvider.select((s) => s.callAvatar));
+    return call ? _buildCall(context) : _buildClassic(context);
   }
 
   // ------------------------------------------------------------------ //
@@ -237,6 +247,7 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
     final sharing = seeing &&
         companion.backendMode &&
         ref.watch(settingsProvider.select((s) => s.shareGlimpses));
+    final drawn = ref.watch(settingsProvider.select((s) => s.drawnAvatar));
     final hearing = voice.isListening && voice.partialText.isNotEmpty;
 
     return Scaffold(
@@ -245,28 +256,38 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
       body: Stack(
         fit: StackFit.expand,
         children: [
-          LiveScene(
-            key: _scene,
-            character: character,
-            input: _sceneInput,
-            onActivity: _companion.onActivity,
-          ),
+          if (drawn)
+            LiveScene(
+              key: _scene,
+              character: character,
+              input: _sceneInput,
+              onActivity: _companion.onActivity,
+            )
+          else
+            PersonScene(
+              key: _scene,
+              character: character,
+              input: _sceneInput,
+              onActivity: _companion.onActivity,
+            ),
           CallOverlay(
             character: character,
             status: _cameraOn && cameraError != null
                 ? cameraError
-                : _statusText(companion, voice, false),
+                : _statusText(companion, voice, false, lifelike: !drawn),
+            quiet: !drawn,
             sharing: sharing,
             online: companion.online,
             muted: companion.micMuted,
             cameraOn: _cameraOn,
-            captionsOn: _captionsOn,
+            captionsOn: _captions ?? drawn,
             caption: hearing ? voice.partialText : companion.caption,
             captionIsUser: hearing || companion.captionIsUser,
             onTapScene: _companion.interrupt,
             onMute: _companion.toggleMute,
             onCamera: _toggleCamera,
-            onCaptions: () => setState(() => _captionsOn = !_captionsOn),
+            onCaptions: () =>
+                setState(() => _captions = !(_captions ?? drawn)),
             onSend: _companion.sendText,
             onMore: _openOptions,
             onEnd: () => Navigator.of(context).maybePop(),
@@ -360,10 +381,13 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
   String _statusText(
     CompanionState companion,
     VoiceState voice,
-    bool seesYou,
-  ) {
+    bool seesYou, {
+    bool lifelike = false,
+  }) {
     if (companion.micMuted) return 'Paused';
     if (!companion.online) return 'Connecting…';
+    // Nobody's name says "thinking" on a real call; their face does.
+    if (lifelike) return '';
     if (voice.isSpeaking || companion.phase == CompanionPhase.speaking) {
       return 'Speaking…';
     }

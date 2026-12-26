@@ -83,14 +83,9 @@ class SettingsScreen extends ConsumerWidget {
 
             const SizedBox(height: 16),
             _SectionLabel('Appearance'),
-            _SwitchTile(
-              icon: Icons.face_retouching_natural_rounded,
-              title: 'Video call characters',
-              subtitle: settings.animeAvatar
-                  ? 'Full character, moving around their room'
-                  : 'Classic glowing orb face',
-              value: settings.animeAvatar,
-              onChanged: (v) => notifier.setAvatarStyle(v ? 'anime' : 'orb'),
+            _LookTile(
+              style: settings.avatarStyle,
+              onChanged: notifier.setAvatarStyle,
             ),
             _ThemeTile(
               mode: settings.themeMode,
@@ -103,7 +98,8 @@ class SettingsScreen extends ConsumerWidget {
               icon: Icons.visibility_outlined,
               title: 'Let them see what you are doing',
               subtitle: 'During calls, sends small front camera pictures to '
-                  'your PC and on to the online AI model that answers you',
+                  'your PC. If it can look at them itself they go no '
+                  'further; otherwise they go on to the online AI model',
               value: settings.shareGlimpses,
               onChanged: notifier.setShareGlimpses,
             ),
@@ -510,6 +506,55 @@ class _SpeechRateTile extends StatelessWidget {
                       ? 'Fast'
                       : 'Normal',
               onChanged: onChanged,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// How the people you call look.
+class _LookTile extends StatelessWidget {
+  const _LookTile({required this.style, required this.onChanged});
+  final String style;
+  final ValueChanged<String> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.face_retouching_natural_rounded,
+                    color: AppColors.primarySoft),
+                const SizedBox(width: 12),
+                Text('Who you see', style: AppTextStyles.body),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'person', label: Text('Lifelike')),
+                ButtonSegment(value: 'drawn', label: Text('Drawn')),
+                ButtonSegment(value: 'orb', label: Text('Orb')),
+              ],
+              selected: {style},
+              onSelectionChanged: (s) => onChanged(s.first),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              switch (style) {
+                'drawn' => 'Illustrated, moving around their whole room',
+                'orb' => 'The original glowing face',
+                _ => 'Like a real video call. Everyone here is computer made; '
+                    'none of them is a real person',
+              },
+              style: AppTextStyles.caption,
             ),
           ],
         ),

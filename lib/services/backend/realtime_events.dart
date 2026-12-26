@@ -43,6 +43,7 @@ sealed class RealtimeEvent {
           frameIntervalSeconds:
               (map['vision_frame_interval'] as num?)?.toDouble() ?? 20.0,
           visionOnDemand: (map['vision_on_demand'] as bool?) ?? false,
+          visionLocal: (map['vision_local'] as bool?) ?? false,
         );
       case 'state':
         return StateChanged(phaseFromWire((map['value'] as String?) ?? ''));
@@ -56,9 +57,20 @@ sealed class RealtimeEvent {
           proactive: (map['proactive'] as bool?) ?? false,
           gesture: (map['gesture'] as String?) ?? '',
         );
+      case 'assistant.more':
+        return AssistantMore(
+          id: (map['id'] as num?)?.toInt() ?? 0,
+          text: (map['text'] as String?) ?? '',
+          emotion: (map['emotion'] as String?) ?? 'neutral',
+        );
+      case 'assistant.end':
+        return AssistantEnd((map['id'] as num?)?.toInt() ?? 0);
       case 'assistant.audio':
         return AssistantAudio(
           id: (map['id'] as num?)?.toInt() ?? 0,
+          text: (map['text'] as String?) ?? '',
+          // An older backend sends the line whole and never says it ended.
+          whole: map['part'] == null,
           audio: (map['audio_b64'] as String?) is String &&
                   (map['audio_b64'] as String).isNotEmpty
               ? base64Decode(map['audio_b64'] as String)
@@ -104,6 +116,9 @@ class SessionReady extends RealtimeEvent {
   /// It asks for a picture when it wants one, so none need sending otherwise.
   final bool visionOnDemand;
 
+  /// The looking happens on the user's own PC; pictures go no further.
+  final bool visionLocal;
+
   const SessionReady({
     required this.provider,
     required this.model,
@@ -112,6 +127,7 @@ class SessionReady extends RealtimeEvent {
     this.visionFrames = false,
     this.frameIntervalSeconds = 20.0,
     this.visionOnDemand = false,
+    this.visionLocal = false,
   });
 }
 
@@ -143,7 +159,22 @@ class AssistantSay extends RealtimeEvent {
   });
 }
 
-/// Her synthesized voice for one say-id. [audio] == null means synthesis
+/// The line being spoken goes on. [text] is all of it so far.
+class AssistantMore extends RealtimeEvent {
+  final int id;
+  final String text;
+  final String emotion;
+  const AssistantMore(
+      {required this.id, required this.text, this.emotion = 'neutral'});
+}
+
+/// Every sentence of this line has been sent.
+class AssistantEnd extends RealtimeEvent {
+  final int id;
+  const AssistantEnd(this.id);
+}
+
+/// Her synthesized voice for one sentence of a line. [audio] == null means synthesis
 /// failed server-side — play the line with device TTS instead.
 class AssistantAudio extends RealtimeEvent {
   final int id;
@@ -151,7 +182,17 @@ class AssistantAudio extends RealtimeEvent {
 
   /// `[start ms, text offset]` for each word, for the lips.
   final List<List<int>> words;
-  const AssistantAudio({required this.id, this.audio, this.words = const []});
+
+  /// The words in this piece; the offsets in [words] count from its start.
+  final String text;
+  final bool whole;
+  const AssistantAudio({
+    required this.id,
+    this.audio,
+    this.words = const [],
+    this.text = '',
+    this.whole = true,
+  });
 }
 
 class TtsInterrupt extends RealtimeEvent {
@@ -206,6 +247,7 @@ abstract final class ClientEvents {
         'greet': greet,
         'client_stt': clientStt,
         'can_hold': true,
+        'can_stream': true,
         if (character != null) 'character': character,
         if (history.isNotEmpty) 'history': history,
       });

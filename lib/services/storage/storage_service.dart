@@ -65,10 +65,13 @@ class StorageService {
   Future<void> setSpeechRate(double v) =>
       _settings.put(AppConstants.keySpeechRate, v);
 
-  /// 'anime' (sprite character) or 'orb' (classic painter face).
-  String get avatarStyle =>
-      _settings.get(AppConstants.keyAvatarStyle, defaultValue: 'anime')
-          as String;
+  /// 'person' (lifelike), 'drawn' (illustrated, whole room) or 'orb'.
+  /// 'anime' is what older versions called the only character look.
+  String get avatarStyle {
+    final style = _settings.get(AppConstants.keyAvatarStyle) as String?;
+    return style == 'drawn' || style == 'orb' ? style! : 'person';
+  }
+
   Future<void> setAvatarStyle(String v) =>
       _settings.put(AppConstants.keyAvatarStyle, v);
 

@@ -8,6 +8,7 @@ import '../engine/scene_director.dart';
 import '../models/character.dart';
 import '../painters/character_painter.dart';
 import '../painters/room_painter.dart';
+import '../person/person_scene.dart' show Performer;
 
 /// A character living in their room, filmed by a gently moving camera.
 ///
@@ -37,7 +38,9 @@ class LiveScene extends StatefulWidget {
   State<LiveScene> createState() => LiveSceneState();
 }
 
-class LiveSceneState extends State<LiveScene> with SingleTickerProviderStateMixin {
+class LiveSceneState extends State<LiveScene>
+    with SingleTickerProviderStateMixin
+    implements Performer {
   late SceneDirector director;
   late RoomPainter _room;
   late CharacterPainter _painter;
@@ -75,6 +78,9 @@ class LiveSceneState extends State<LiveScene> with SingleTickerProviderStateMixi
       _ticker.stop();
     }
   }
+
+  @override
+  void perform(Activity? activity) => director.perform(activity);
 
   void _tick(Duration elapsed) {
     final dt = (elapsed - _last).inMicroseconds / 1e6;

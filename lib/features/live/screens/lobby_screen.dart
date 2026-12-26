@@ -1,13 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/providers/settings_provider.dart';
 import '../../../core/theme/app_text_styles.dart';
+import '../../../services/ai/backend_ai_service.dart';
 import '../../companion/presentation/screens/companion_screen.dart';
 import '../../home/presentation/screens/home_screen.dart';
 import '../../settings/presentation/screens/settings_screen.dart';
 import '../engine/scene_director.dart';
 import '../models/character.dart';
+import '../person/person_scene.dart';
 import '../widgets/live_scene.dart';
 
 /// The app's front door: swipe through the people you can call, each at home.
@@ -28,6 +32,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
     final saved = ref.read(settingsProvider).characterId;
     _index = Character.all.indexOf(Character.byId(saved));
     _pages = PageController(initialPage: _index);
+    unawaited(BackendAiService().wake());
   }
 
   @override
@@ -54,6 +59,7 @@ class _LobbyScreenState extends ConsumerState<LobbyScreen> {
         onCall: _call,
         onTools: () => _open(const HomeScreen()),
         onSettings: () => _open(const SettingsScreen()),
+        drawn: ref.watch(settingsProvider.select((s) => s.drawnAvatar)),
       );
 }
 
@@ -67,8 +73,11 @@ class LobbyView extends StatelessWidget {
     required this.onTools,
     required this.onSettings,
     this.now,
+    this.drawn = false,
   });
 
+  /// Illustrated instead of lifelike.
+  final bool drawn;
   final PageController controller;
   final int index;
   final ValueChanged<int> onChanged;
@@ -89,13 +98,20 @@ class LobbyView extends StatelessWidget {
             controller: controller,
             onPageChanged: onChanged,
             itemCount: Character.all.length,
-            itemBuilder: (context, i) => LiveScene(
-              character: Character.all[i],
-              portrait: true,
-              playing: i == index && !still,
-              now: now,
-              input: () => const SceneInput(emotion: 'happy'),
-            ),
+            itemBuilder: (context, i) => drawn
+                ? LiveScene(
+                    character: Character.all[i],
+                    portrait: true,
+                    playing: i == index && !still,
+                    now: now,
+                    input: () => const SceneInput(emotion: 'happy'),
+                  )
+                : PersonScene(
+                    character: Character.all[i],
+                    portrait: true,
+                    playing: i == index && !still,
+                    input: () => const SceneInput(emotion: 'happy'),
+                  ),
           ),
           Align(
             alignment: Alignment.bottomCenter,
