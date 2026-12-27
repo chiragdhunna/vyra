@@ -163,4 +163,64 @@ void main() {
     expect(find.byIcon(Icons.visibility_rounded), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('typed messages and trouble with the camera are plain to see',
+      (tester) async {
+    final sent = <String>[];
+    var fixed = 0, taps = 0;
+    Future<void> show({bool online = true, String caption = ''}) =>
+        tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: CallOverlay(
+              character: Character.vyra,
+              status: '',
+              online: online,
+              muted: false,
+              cameraOn: true,
+              captionsOn: false,
+              caption: caption,
+              captionIsUser: false,
+              quiet: true,
+              notice: CallNotice("Vyra can't see you", 'Let them', () => fixed++),
+              onTapScene: () => taps++,
+              onMute: () {},
+              onCamera: () {},
+              onCaptions: () {},
+              onSend: sent.add,
+              onMore: () {},
+              onEnd: () {},
+            ),
+          ),
+        ));
+    await show();
+    await tester.tap(find.text('Let them'));
+    expect(fixed, 1);
+    await tester.pump(const Duration(seconds: 7)); // the controls have gone
+    expect(find.text("Vyra can't see you"), findsOneWidget);
+    await tester.tap(find.byTooltip('Dismiss'));
+    await tester.pump();
+    expect(find.text("Vyra can't see you"), findsNothing);
+
+    await tester.tapAt(const Offset(400, 300));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(taps, 1);
+    await tester.tap(find.byTooltip('Type instead'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.enterText(find.byType(TextField), 'hello there');
+    await show(online: false);
+    await tester.tap(find.byTooltip('Send'));
+    expect(sent, isEmpty); // it waits in the box instead of vanishing
+    await show();
+    await tester.tap(find.byTooltip('Send'));
+    await show(caption: 'Hey you!');
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(sent, ['hello there']);
+    expect(find.text('hello there'), findsOneWidget);
+    expect(find.text('Hey you!'), findsOneWidget); // though captions are off
+    await tester.tapAt(const Offset(400, 200));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(taps, 1); // closing the keyboard does not cut them off
+    expect(find.text('Hey you!'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
 }

@@ -199,6 +199,18 @@ void main() {
       expect(player.played, ['One.']);
     });
 
+    test('a tap before they are heard does not lose the reply', () async {
+      final call = container.read(companionControllerProvider.notifier);
+      say(1, 'One.');
+      await pause(60);
+      call.cutIn(); // reaching for the keyboard, say
+      audio(1, 0, 'One.');
+      await until(() => player.isPlaying && reported().contains(true));
+      expect(player.played, ['One.']);
+      call.cutIn();
+      await until(() => reported().contains(false));
+    });
+
     test('when the neural voice fails, the phone says the rest', () async {
       say(1, 'One.');
       audio(1, 0, 'One.');

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import '../../../../core/config/env.dart';
 import '../../../../core/providers/settings_provider.dart';
@@ -157,6 +158,24 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
     await _companion.answerSight(allow ?? false);
   }
 
+  /// Why they cannot see you, and what puts it right. Turning the camera off
+  /// yourself needs no explaining.
+  CallNotice? _blindNotice(String name, String? cameraError) {
+    final companion = ref.watch(companionControllerProvider);
+    final allowed = ref.watch(settingsProvider.select((s) => s.shareGlimpses));
+    if (!_cameraOn || !companion.canLook || companion.offersSight) return null;
+    if (!allowed) {
+      return CallNotice("$name can't see you", 'Let them', _offerSight);
+    }
+    if (cameraError == null) return null;
+    if (cameraError == VisionController.notAllowed) {
+      return CallNotice("$name can't see you. Camera access is off.",
+          'Open settings', openAppSettings);
+    }
+    return CallNotice("$name can't see you. The camera didn't open.",
+        'Try again', _vision.start);
+  }
+
   void _openOptions() {
     final companion = ref.read(companionControllerProvider);
     showModalBottomSheet<void>(
@@ -277,13 +296,14 @@ class _CompanionScreenState extends ConsumerState<CompanionScreen>
                 : _statusText(companion, voice, false, lifelike: !drawn),
             quiet: !drawn,
             sharing: sharing,
+            notice: _blindNotice(character.name, cameraError),
             online: companion.online,
             muted: companion.micMuted,
             cameraOn: _cameraOn,
             captionsOn: _captions ?? drawn,
             caption: hearing ? voice.partialText : companion.caption,
             captionIsUser: hearing || companion.captionIsUser,
-            onTapScene: _companion.interrupt,
+            onTapScene: _companion.cutIn,
             onMute: _companion.toggleMute,
             onCamera: _toggleCamera,
             onCaptions: () =>

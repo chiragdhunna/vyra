@@ -6,6 +6,14 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_text_styles.dart';
 import '../models/character.dart';
 
+/// Something worth knowing during a call, with the button that fixes it.
+class CallNotice {
+  const CallNotice(this.text, this.action, this.onAction);
+
+  final String text, action;
+  final VoidCallback onAction;
+}
+
 /// Everything drawn on top of the person during a call: who it is, what they
 /// said, and the controls.
 class CallOverlay extends StatefulWidget {
@@ -28,6 +36,7 @@ class CallOverlay extends StatefulWidget {
     required this.onEnd,
     this.sharing = false,
     this.quiet = false,
+    this.notice,
   });
 
   final Character character;
@@ -41,6 +50,9 @@ class CallOverlay extends StatefulWidget {
   /// Like a real call: once the controls are gone, nothing else is left on
   /// the picture except the sign that they can see you.
   final bool quiet;
+
+  /// Stays until it is dealt with or waved away.
+  final CallNotice? notice;
   final VoidCallback onTapScene, onMute, onCamera, onCaptions, onMore, onEnd;
   final ValueChanged<String> onSend;
 
@@ -58,6 +70,8 @@ class _CallOverlayState extends State<CallOverlay> {
   int _seconds = 0;
   bool _controls = true;
   bool _typing = false;
+  String _sent = ''; // the last typed message, so it is seen to have gone
+  String? _waved; // the notice they closed
 
   @override
   void initState() {
@@ -86,11 +100,14 @@ class _CallOverlayState extends State<CallOverlay> {
   }
 
   void _tapScene() {
-    widget.onTapScene();
     if (_typing) {
       _focus.unfocus();
-      setState(() => _typing = false);
+      setState(() {
+        _typing = false;
+        _sent = '';
+      });
     } else {
+      widget.onTapScene();
       setState(() => _controls = !_controls);
     }
     if (_controls) _restartHide();
@@ -102,9 +119,11 @@ class _CallOverlayState extends State<CallOverlay> {
   }
 
   void _send() {
-    if (_text.text.trim().isEmpty) return;
-    widget.onSend(_text.text);
+    final text = _text.text.trim();
+    if (text.isEmpty || !widget.online) return; // keep it until it can go
+    widget.onSend(text);
     _text.clear();
+    setState(() => _sent = text);
   }
 
   String get _elapsed {
@@ -116,6 +135,11 @@ class _CallOverlayState extends State<CallOverlay> {
   Widget build(BuildContext context) {
     final showBar = _controls || widget.muted || !widget.online;
     final bare = widget.quiet && !showBar && !_typing;
+    // Someone who types may not be able to listen either, so let them read.
+    final captioned =
+        widget.caption.isNotEmpty &&
+        (widget.captionsOn || (_typing && !widget.captionIsUser));
+    final notice = widget.notice?.text == _waved ? null : widget.notice;
     return Stack(
       children: [
         Positioned.fill(
@@ -127,7 +151,7 @@ class _CallOverlayState extends State<CallOverlay> {
         // Scrims keep words readable over any room.
         _fading(bare, _scrim(Alignment.topCenter, 150)),
         _fading(
-          bare && !(widget.captionsOn && widget.caption.isNotEmpty),
+          bare && !captioned,
           _scrim(Alignment.bottomCenter, 280),
         ),
         SafeArea(
@@ -143,6 +167,16 @@ class _CallOverlayState extends State<CallOverlay> {
               child: _eye(),
             ),
           ),
+        if (notice != null)
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 84, 16, 0),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: _noticeCard(notice),
+              ),
+            ),
+          ),
         Align(
           alignment: Alignment.bottomCenter,
           child: SafeArea(
@@ -154,8 +188,8 @@ class _CallOverlayState extends State<CallOverlay> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (widget.captionsOn && widget.caption.isNotEmpty)
-                      _captionText(),
+                    if (captioned) _captionText(),
+                    if (_typing && _sent.isNotEmpty) _sentText(),
                     AnimatedSize(
                       duration: const Duration(milliseconds: 220),
                       curve: Curves.easeOutCubic,
@@ -266,6 +300,68 @@ class _CallOverlayState extends State<CallOverlay> {
     ],
   );
 
+  Widget _noticeCard(CallNotice notice) => Material(
+    color: _shade.withValues(alpha: 0.85),
+    borderRadius: BorderRadius.circular(18),
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 4, 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.visibility_off_rounded,
+            size: 18,
+            color: Colors.white.withValues(alpha: 0.86),
+          ),
+          const SizedBox(width: 10),
+          Flexible(
+            child: Text(
+              notice.text,
+              style: AppTextStyles.label.copyWith(color: Colors.white),
+            ),
+          ),
+          TextButton(
+            onPressed: notice.onAction,
+            child: Text(
+              notice.action,
+              style: AppTextStyles.label.copyWith(
+                color: widget.character.accent,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Dismiss',
+            onPressed: () => setState(() => _waved = notice.text),
+            icon: Icon(
+              Icons.close_rounded,
+              size: 18,
+              color: Colors.white.withValues(alpha: 0.7),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _sentText() => Align(
+    alignment: Alignment.centerRight,
+    child: Container(
+      margin: const EdgeInsets.only(left: 48, bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        _sent,
+        maxLines: 3,
+        overflow: TextOverflow.ellipsis,
+        style: AppTextStyles.body.copyWith(color: _shade),
+      ),
+    ),
+  );
+
   Widget _captionText() => Padding(
     padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
     child: AnimatedSwitcher(
@@ -366,7 +462,10 @@ class _CallOverlayState extends State<CallOverlay> {
     },
     style: AppTextStyles.body.copyWith(color: Colors.white),
     decoration: InputDecoration(
-      hintText: 'Message ${widget.character.name}',
+      hintText:
+          widget.online
+              ? 'Message ${widget.character.name}'
+              : 'Not connected yet',
       hintStyle: AppTextStyles.body.copyWith(
         color: Colors.white.withValues(alpha: 0.65),
       ),

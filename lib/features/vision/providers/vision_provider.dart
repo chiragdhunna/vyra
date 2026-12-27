@@ -86,6 +86,8 @@ class VisionState {
 class VisionController extends StateNotifier<VisionState> {
   VisionController(this._ref) : super(const VisionState());
 
+  static const notAllowed = 'Camera permission is off';
+
   final Ref _ref;
   CameraController? _camera;
   bool _busy = false;
@@ -118,7 +120,7 @@ class VisionController extends StateNotifier<VisionState> {
       if (session != _session) return;
       if (!allowed.isGranted) {
         state = state.copyWith(
-            initializing: false, error: 'Camera permission is off');
+            initializing: false, error: notAllowed);
         return;
       }
       await _closing; // let the previous session release the hardware

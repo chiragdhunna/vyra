@@ -58,6 +58,9 @@ class CompanionState {
   /// Pictures stay on the user's own PC.
   final bool sightIsLocal;
 
+  /// The brain is able to look, whether or not it is allowed to.
+  final bool canLook;
+
   const CompanionState({
     this.mode = CompanionMode.standalone,
     this.phase = CompanionPhase.connecting,
@@ -68,6 +71,7 @@ class CompanionState {
     this.captionIsUser = false,
     this.offersSight = false,
     this.sightIsLocal = false,
+    this.canLook = false,
   });
 
   bool get backendMode => mode != CompanionMode.standalone;
@@ -84,6 +88,7 @@ class CompanionState {
     bool captionIsUser = false,
     bool? offersSight,
     bool? sightIsLocal,
+    bool? canLook,
   }) =>
       CompanionState(
         mode: mode ?? this.mode,
@@ -96,6 +101,7 @@ class CompanionState {
             caption == null ? this.captionIsUser : captionIsUser,
         offersSight: offersSight ?? this.offersSight,
         sightIsLocal: sightIsLocal ?? this.sightIsLocal,
+        canLook: canLook ?? this.canLook,
       );
 }
 
@@ -318,6 +324,7 @@ class CompanionController extends StateNotifier<CompanionState> {
           brainLabel: '$provider · $model',
           phase: CompanionPhase.listening,
           sightIsLocal: visionLocal,
+          canLook: visionFrames,
         );
         if (_activity != null) _client?.sendScene(_activity!.label);
         if (state.micMuted || !_foreground) {
@@ -815,7 +822,15 @@ class CompanionController extends StateNotifier<CompanionState> {
     _onDeviceHeard(clean);
   }
 
-  /// Tap to cut in while they are speaking.
+  /// Tap to cut in, once they can be heard. A tap while the reply is still on
+  /// its way is someone reaching for the controls, not telling them to stop.
+  void cutIn() {
+    if (_reportedPlaying || _ref.read(voiceControllerProvider).isSpeaking) {
+      interrupt();
+    }
+  }
+
+  /// Stops whatever they are saying or about to say.
   void interrupt() {
     if (_pendingSayText.isNotEmpty || _sounding || _sentences.isNotEmpty) {
       _finishLine();
